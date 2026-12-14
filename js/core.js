@@ -57,7 +57,7 @@ function bankOptions(sel){
   if(sel&&!found)opts+='<option value="'+esc(sel)+'" selected>'+esc(sel)+' (เดิม)</option>';
   return opts;
 }
-var ROLE_LABEL={owner:'OWNER',head:'หัวหน้ากอง',line:'หัวหน้าสาย',manager:'หัวหน้าสาย',staff:'พนักงาน'};
+var ROLE_LABEL={owner:'OWNER',head:'หัวหน้ากอง',line:'หัวหน้าสาย',manager:'หัวหน้าสาย',staff:'พนักงาน',pay:'การเงิน'};
 
 /* ═══ PERMISSION ═══
    owner        = เห็น/จัดการทั้งระบบ
@@ -68,11 +68,12 @@ var ROLE_LABEL={owner:'OWNER',head:'หัวหน้ากอง',line:'หั
 function isOwner(){return currentUser&&currentUser.role==='owner'}
 function isHead(){return currentUser&&currentUser.role==='head'}                                    // หัวหน้ากอง
 function isLineHead(){return currentUser&&(currentUser.role==='line'||currentUser.role==='manager')} // หัวหน้าสาย
+function isPay(){return currentUser&&currentUser.role==='pay'}    // การเงิน — ยืนยันโอนเงินได้ "อย่างเดียว" เห็นทุกกอง/ทุกบ้าน ไม่มีสิทธิ์อื่นใดเลย
 // เพิ่มยอด/กดปิดสินเชื่อ — เฉพาะ owner/หัวหน้ากอง (พนักงาน+หัวหน้าสายทำไม่ได้ · รับเงินครบยอดปิดยังปิดให้อัตโนมัติ)
 function canTopupClose(){return isOwner()||isHead()}
 function isStaff(){return currentUser&&currentUser.role==='staff'}
-function canEdit(){return isOwner()||isHead()||isLineHead()||isStaff()}   // รับเงิน/ปิดสินเชื่อ/เพิ่มยอด — ทุก role (ในขอบเขตที่เห็น)
-function canDisburse(){return isOwner()||isHead()}             // ยืนยันโอนเงิน ("เปิด") — Owner + หัวหน้ากอง (ในกองตัวเอง)
+function canEdit(){return isOwner()||isHead()||isLineHead()||isStaff()}   // รับเงิน/ปิดสินเชื่อ/เพิ่มยอด — ทุก role (ในขอบเขตที่เห็น) — pay ไม่รวม
+function canDisburse(){return isOwner()||isHead()||isPay()}    // ยืนยันโอนเงิน ("เปิด") — Owner + หัวหน้ากอง (ในกองตัวเอง) + การเงิน (ทุกบ้าน)
 function canReturnCredit(){return isOwner()||isHead()}         // คืนเครดิต (ลูกค้าตายจ่ายเต็มยอด) — Owner + หัวหน้ากอง
 function canDelete(){return isOwner()||isHead()}               // ลบลูกค้า — Owner + หัวหน้ากอง
 function canManageBranches(){return isOwner()}                 // จัดการโครงสร้าง กอง→บ้าน (หน้าตั้งค่า) — Owner เท่านั้น
@@ -81,11 +82,11 @@ function canEditCustomerInfo(){return isOwner()||isHead()||isLineHead()} // แ�
 function canManageUsers(){return isOwner()}                    // จัดการผู้ใช้ (หน้าตั้งค่า) — Owner เท่านั้น
 function canManageGroups(){return isOwner()}                   // จัดการกอง (หน้าตั้งค่า) — Owner เท่านั้น
 function myGroupIds(){
-  if(isOwner()) return allGroups.map(function(g){return g.id});
+  if(isOwner()||isPay()) return allGroups.map(function(g){return g.id});
   return allUserGroups.filter(function(ug){return ug.user_id===currentUser.id}).map(function(ug){return ug.group_id});
 }
 function myBranchIds(){
-  if(isOwner()) return allBranches.map(function(b){return b.id});
+  if(isOwner()||isPay()) return allBranches.map(function(b){return b.id});
   if(isHead()){   // หัวหน้ากอง → ทุกบ้านในกองที่ผูกไว้
     var gids=myGroupIds();
     // หัวหน้ากองที่ยังไม่ถูกผูกกอง → เห็นทุกบ้าน (ช่วงเปลี่ยนผ่าน)
