@@ -99,13 +99,6 @@ function renderCustomers(){
   }).join('');
   makeChipsSortable(chipWrap);
 
-  // ยอดเงินรอโอน — ยอดรวมเงินต้นของลูกค้าที่ยังไม่ยืนยันโอน (ชิป "รอโอน") — ให้ทุก role เห็น (รวม pay/staff ที่ไม่เห็นหน้ารายงาน)
-  var pendEl=document.getElementById('cust-pending-amount');
-  if(pendEl){
-    var pendList=list.filter(function(c){return inView(c,'pending')});
-    var pendAmt=pendList.reduce(function(s,c){return s+ +c.principal},0);
-    pendEl.innerHTML=pendList.length?'<div class="sub-item" style="display:inline-flex"><span class="sub-k">ยอดเงินรอโอน ('+pendList.length+' ราย)</span><span class="sub-v is-out">฿'+fmt0(pendAmt)+'</span></div>':'';
-  }
 
   // กรองตามมุมมองที่เลือก (ถ้ากำลังค้นหา → แสดงทุกผลลัพธ์ ไม่ตัดด้วยมุมมอง)
   // ตอนค้นหา → ข้ามตัวกรองมุมมอง แต่ยัง dedup สัญญา "ปิดแล้ว" ซ้ำของคนเดียวกัน (โชว์เฉพาะรอบล่าสุด กันรายการบาน)
