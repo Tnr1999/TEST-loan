@@ -202,7 +202,7 @@ async function doDeleteBranch(id){
     var personIds=uniqueList(loansHere.map(function(l){return l.person_id}));
     for(var i=0;i<personIds.length;i++){
       var pid=personIds[i];
-      if(!allLoans.some(function(l){return l.person_id===pid&&l.branch_id!==id}))
+      if(!(await personHasLoans(pid)))
         await _sb.from('persons').delete().eq('id',pid);
     }
   }

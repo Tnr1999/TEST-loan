@@ -110,6 +110,12 @@ var ROLE_LABEL={owner:'OWNER',head:'หัวหน้ากอง',line:'หั
    line/manager = หัวหน้าสาย — เห็นเฉพาะบ้านที่ดูแล (ผูกผ่าน user_branches) · แก้ไข/รับเงินได้
    staff        = พนักงาน — เห็นเฉพาะบ้านตัวเอง (user_branches) · สิทธิ์จำกัด
 */
+// คนนี้ยังมีสัญญาเหลือใน DB ไหม — เช็คสดจาก DB เสมอ (ห้ามเช็คจาก allLoans: ในเครื่องมีเฉพาะสัญญาในขอบเขตที่เห็น/ที่โหลดมา
+// และ loans.person_id เป็น on delete cascade → ลบคนผิดตัวจะลบสัญญาบ้านอื่นของคนเดียวกันหายหมด) · query พลาด = ถือว่ายังมี (ไม่ลบ)
+async function personHasLoans(pid){
+  var r=await _sb.from('loans').select('id').eq('person_id',pid).limit(1);
+  return !!(r.error||(r.data&&r.data.length));
+}
 function isOwner(){return currentUser&&currentUser.role==='owner'}
 function isHead(){return currentUser&&currentUser.role==='head'}                                    // หัวหน้ากอง
 function isLineHead(){return currentUser&&(currentUser.role==='line'||currentUser.role==='manager')} // หัวหน้าสาย

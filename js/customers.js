@@ -475,8 +475,10 @@ async function setDisbursed(id){
   var c=allCustomers.find(function(x){return x.id===id});
   var ok=await showConfirm({icon:'✅',title:'ยืนยันการโอนเงิน',msg:'ยืนยันว่าได้โอนเงินให้ "'+c.full_name+'" แล้ว?',okText:'เปิด',okClass:'btn-green'});
   if(!ok)return;
-  var res=await _sb.from('loans').update({disbursed:true}).eq('id',id);
+  // อัปเดตแบบมีเงื่อนไข disbursed=false — ถ้าอีกเครื่อง/อีกคนกดเปิดไปก่อนแล้ว จะไม่ได้แถวกลับมา → ไม่บันทึกยอดเบิกซ้ำ (กันยอดเบิกเบิ้ล)
+  var res=await _sb.from('loans').update({disbursed:true}).eq('id',id).eq('disbursed',false).select('id');
   if(res.error){toast('ล้มเหลว: '+res.error.message,'err');return}
+  if(!res.data||!res.data.length){toast('สัญญานี้ถูกกดเปิดไปแล้ว (มีคนอื่นยืนยันโอนก่อน)','err');await refreshLoan(id);return}
   // บันทึก "ยอดเบิก" — เงินที่โอนให้ลูกค้าตอนเปิดสัญญา
   await _sb.from('disbursements').insert({loan_id:id,branch_id:c.branch_id,amount:c.principal,disburse_date:todayISO(),kind:'new',recorded_by:currentUser.id});
   await refreshLoan(id);
@@ -560,7 +562,7 @@ async function doDeleteCustomer(id){
   var res=await _sb.from('loans').delete().eq('id',id);
   if(res.error){toast('ลบล้มเหลว: '+res.error.message,'err');return}
   // ถ้าคนนี้ไม่มีสัญญาอื่นเหลือแล้ว → ลบข้อมูลคนทิ้งด้วย
-  if(personId&&!allLoans.some(function(l){return l.person_id===personId&&l.id!==id})){
+  if(personId&&!(await personHasLoans(personId))){
     await _sb.from('persons').delete().eq('id',personId);
   }
   toast('✅ ลบลูกค้าแล้ว','ok');closeModal('modal-detail');await loadAll();
