@@ -132,11 +132,15 @@ header{position:sticky;top:0;z-index:200;height:var(--header-h);background:rgba(
 .sbar-sub{display:flex;gap:18px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding-bottom:1px}
 .sbar-sub::-webkit-scrollbar{display:none}
 .sub-item{display:flex;flex-direction:column;gap:1px;line-height:1.15;flex-shrink:0}
-.sub-k{font-size:0.6rem;color:var(--muted);white-space:nowrap}
+.sub-k{font-size:0.64rem;color:var(--text2);white-space:nowrap}
 .sub-v{font-size:0.8rem;font-weight:600;font-family:var(--font-mono);color:var(--text);white-space:nowrap}
 .sub-v.is-total{color:var(--gold);font-weight:700}
 .sub-v.is-pen{color:var(--red)}
-.sub-v.is-out{color:var(--amber)}
+.sub-v.is-out,.sub-v.c-amber{color:var(--amber)}
+.sub-v.c-green{color:var(--green)}
+.sub-v.c-cyan{color:var(--cyan)}
+.sub-v.c-yellow{color:#fbbf24}
+.sub-v.c-lime{color:#a3e635}
 @media (min-width:768px){
   .sbar{flex-direction:row;align-items:center;gap:22px}
   .sbar-sub{flex-wrap:wrap;overflow:visible}
