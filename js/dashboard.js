@@ -139,12 +139,12 @@ function renderDashboard(){
   var total=sum.collected+sum.penalty;
   var sub=function(k,v,ex){return '<div class="sub-item"><span class="sub-k">'+k+'</span><span class="sub-v'+(ex||'')+'">฿'+fmt0(v)+'</span></div>'};
   var subs=sub('รวมรับวันนี้',total,' is-total')+
-    sub('ต้นเก็บคืน',sum.principal)+
-    sub('ยอดเบิก',disbTotal,disbTotal>0?' is-out':'')+
-    sub('รอโอน',pendTotal,pendTotal>0?' is-out':'')+
-    sub('ดอก',sum.interest)+
-    sub('ค่าปรับ',sum.penalty,sum.penalty>0?' is-pen':'')+
-    sub('ค่าธรรมเนียม',sum.fee)+
+    sub('ต้นเก็บคืน',sum.principal,' c-green')+
+    sub('ยอดเบิก',disbTotal,' c-amber')+
+    sub('รอโอน',pendTotal,' c-yellow')+
+    sub('ดอก',sum.interest,' c-cyan')+
+    sub('ค่าปรับ',sum.penalty,' is-pen')+
+    sub('ค่าธรรมเนียม',sum.fee,' c-lime')+
     sub('ต้นคงเหลือ',outstanding);
   var heroSub='';
   if(isStaff()){
