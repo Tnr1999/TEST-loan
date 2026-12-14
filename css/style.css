@@ -581,3 +581,5 @@ table.tbl tbody tr:hover{background:var(--surface)}
 .alert-card .al-meta{font-size:0.75rem;color:var(--muted);margin-top:7px}
 .alert-card .al-meta b{color:var(--text2);font-weight:600}
 .alert-card .al-act{margin-top:11px}
+
+body.role-pay #cust-datebar{display:none}

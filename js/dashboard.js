@@ -140,6 +140,7 @@ function renderDashboard(){
     sub('ค่าปรับ',sum.penalty,' is-pen')+
     sub('ค่าธรรมเนียม',sum.fee,' c-lime')+
     sub('ต้นคงเหลือ',outstanding);
+  if(isPay())subs=sub('รอโอน ('+pendList.length+' ราย)',pendTotal,' c-yellow');
   var heroSub='';
   if(isStaff()){
     var dueN=dueToday.length;

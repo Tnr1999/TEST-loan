@@ -32,6 +32,7 @@ function renderCustBranchBtns(){
 function setCustBranch(id){custBranchId=id;custRenderLimit=CUST_CHUNK;renderCustBranchBtns();renderCustomers();renderDashboard();}
 
 function renderCustomers(){
+  if(isPay())custView='pending';   // role การเงิน เห็นเฉพาะลูกค้ารอโอน
   var search=(document.getElementById('cust-search').value||'').toLowerCase();
   var fb=custBranchId;
   var list=allCustomers.filter(function(c){
@@ -87,7 +88,7 @@ function renderCustomers(){
   }
 
   // ชิปกรองด่วน — default = ที่ถึงกำหนดในวันที่ดู · กดแช่ (มือถือ) หรือลากเมาส์ เพื่อจัดลำดับเอง จำไว้ต่อเครื่อง
-  var chips=sortChipsByPref([['today','ถึงกำหนด'],['pending','รอโอน'],['advance','จ่ายล่วงหน้า'],['overdue','ค้าง'],['new','ลูกค้าใหม่'],['old','ลูกค้าเก่า'],['closed','ปิดยอด'],['dead','ตาย']]);
+  var chips=isPay()?[['pending','รอโอน']]:sortChipsByPref([['today','ถึงกำหนด'],['pending','รอโอน'],['advance','จ่ายล่วงหน้า'],['overdue','ค้าง'],['new','ลูกค้าใหม่'],['old','ลูกค้าเก่า'],['closed','ปิดยอด'],['dead','ตาย']]);
   var chipWrap=document.getElementById('cust-summary');
   chipWrap.innerHTML=chips.map(function(v){
     var n=list.filter(function(c){return inView(c,v[0])}).length;
@@ -99,7 +100,7 @@ function renderCustomers(){
   // กรองตามมุมมองที่เลือก (ถ้ากำลังค้นหา → แสดงทุกผลลัพธ์ ไม่ตัดด้วยมุมมอง)
   // ตอนค้นหา → ข้ามตัวกรองมุมมอง แต่ยัง dedup สัญญา "ปิดแล้ว" ซ้ำของคนเดียวกัน (โชว์เฉพาะรอบล่าสุด กันรายการบาน)
   function searchVisible(c){return c.status!=='closed'||closedVisible(c);}
-  var vlist=list.filter(function(c){return search?searchVisible(c):inView(c,custView)});
+  var vlist=list.filter(function(c){return (search&&!isPay())?searchVisible(c):inView(c,custView)});
   // เรียง: รอรับเงิน/ต้องเก็บวันนี้ ▸ ค้าง ▸ ปกติ ▸ จ่ายแล้ว ▸ ตาย ▸ ปิด แล้วตามลำดับเลข
   function prio(c){var s=stMap[c.id];if(c.status==='closed')return 5;if(c.status==='lost')return 4;if(s.pending||s.due)return 0;if(s.paid)return 3;if(c.status==='overdue')return 1;return 2}
   vlist.sort(function(a,b){var d=prio(a)-prio(b);return d!==0?d:a.seq-b.seq});

@@ -430,8 +430,34 @@ async function fetchAllRows(buildQuery){
 }
 var _loadSeq=0;              // นับรอบโหลด — กันการโหลดย้อนหลังของรอบเก่ามาเขียนทับรอบใหม่
 var RECENT_DAYS=45;          // ช่วงประวัติที่โหลดก่อนวาดหน้าจอ (ที่เหลือตามมาทีหลังแบบเงียบๆ)
+// role "การเงิน" (pay) เห็นเฉพาะลูกค้ารอโอน — โหลดเฉพาะสัญญาที่ยังไม่ยืนยันโอน + คนของสัญญานั้น (ไม่โหลดประวัติชำระ/ยอดเบิก/แจ้งเตือน → เร็วมาก)
+async function loadPayOnly(){
+  var r=await Promise.all([
+    _sb.from('groups').select('*').order('created_at'),
+    _sb.from('branches').select('*').order('created_at'),
+    fetchAllRows(function(){return _sb.from('loans').select('*').eq('disbursed',false).neq('status','closed').order('seq')}),
+    _sb.from('users').select('id,username,full_name,role,is_active').order('created_at')
+  ]);
+  for(var i=0;i<r.length;i++){if(r[i].error){toast('โหลดข้อมูลล้มเหลว: '+r[i].error.message,'err');return}}
+  allGroups=r[0].data||[];
+  allBranches=r[1].data||[];
+  allBranches.sort(function(a,b){var av=(a.sort_order==null?9e9:a.sort_order),bv=(b.sort_order==null?9e9:b.sort_order);return av-bv||(a.created_at||'').localeCompare(b.created_at||'');});
+  allLoans=r[2].data||[];
+  allUsers=r[3].data||[];
+  allRecords=[];allDisbursements=[];allAlerts=[];allUserBranches=[];allUserGroups=[];
+  var pids=[],seen={};allLoans.forEach(function(l){if(!seen[l.person_id]){seen[l.person_id]=1;pids.push(l.person_id)}});
+  var chunks=[];for(var k=0;k<pids.length;k+=100)chunks.push(pids.slice(k,k+100));
+  var pr=await Promise.all(chunks.map(function(ids){return _sb.from('persons').select('id,full_name,phone,id_card,facebook_url,fb_group_url,bank_name,bank_account').in('id',ids)}));
+  allPersons=[];
+  for(var j=0;j<pr.length;j++){if(pr[j].error){toast('โหลดข้อมูลล้มเหลว: '+pr[j].error.message,'err');return}allPersons=allPersons.concat(pr[j].data||[])}
+  var me=allUsers.find(function(u){return u.id===currentUser.id});
+  if(!me||me.is_active===false){forceLogout('บัญชีของคุณถูกระงับหรือถูกลบ — ติดต่อเจ้าของระบบ');return;}
+  await rebuildAndRender();
+}
+
 async function loadAll(){
   var seq=++_loadSeq;
+  if(isPay())return loadPayOnly();
   await purgeOldRecords();
   var recentCut=addDaysISO(todayISO(),-RECENT_DAYS);
   var q=[
