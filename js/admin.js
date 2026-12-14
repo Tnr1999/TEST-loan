@@ -269,6 +269,7 @@ function renderUsers(){
     '<div class="table-wrap"><table class="tbl"><thead><tr><th>ชื่อ</th><th>Username</th><th>Role</th><th>ขอบเขต</th><th>สถานะ</th><th></th></tr></thead><tbody>'+
     allUsers.map(function(u){
       var branches=u.role==='owner'?'ทุกกอง'
+        :u.role==='pay'?'ทุกบ้าน (ยืนยันโอนอย่างเดียว)'
         :u.role==='head'?('กอง: '+((ugByUser[u.id]||[]).map(gName).join(', ')||'— (เห็นทุกบ้าน)'))
         :('บ้าน: '+((ubByUser[u.id]||[]).map(branchName).join(', ')||'—'));
       return '<tr style="'+(u.is_active?'':'opacity:0.5')+'">'+
@@ -297,8 +298,9 @@ function userForm(u){
     '<div class="field"><label>ชื่อ-สกุล <span class="req">*</span></label><input class="inp" id="u-name" value="'+esc(u?u.full_name:'')+'"/></div>'+
     '<div class="field"><label>'+(u?'เปลี่ยนรหัสผ่าน (เว้นว่างถ้าไม่เปลี่ยน)':'รหัสผ่าน *')+'</label><input class="inp" id="u-pass" type="text"/></div>'+
     '<div class="field"><label>Role</label><div class="seg" id="u-role">'+
-      ['owner','head','line','staff'].map(function(r){return '<button data-v="'+r+'" class="'+(role0===r?'sel':'')+'" onclick="selRole(\''+r+'\')">'+ROLE_LABEL[r]+'</button>'}).join('')+'</div></div>'+
-    '<div class="field" id="u-group-wrap" style="'+(role0!=='owner'?'':'display:none')+'"><label>กอง</label>'+
+      ['owner','head','line','staff','pay'].map(function(r){return '<button data-v="'+r+'" class="'+(role0===r?'sel':'')+'" onclick="selRole(\''+r+'\')">'+ROLE_LABEL[r]+'</button>'}).join('')+'</div></div>'+
+    '<div id="u-pay-hint" style="'+(role0==='pay'?'':'display:none')+';font-size:0.78rem;color:var(--muted);background:var(--surface);border-radius:10px;padding:10px 12px;margin-bottom:12px">💰 "การเงิน" เห็นทุกกอง/ทุกบ้าน ทำได้อย่างเดียวคือกด "เปิด" ยืนยันโอนเงิน — ไม่มีสิทธิ์อื่นใดเลย (รับเงิน/แก้ไข/ลบ/ตั้งค่า ทำไม่ได้ทั้งหมด)</div>'+
+    '<div class="field" id="u-group-wrap" style="'+(role0!=='owner'&&role0!=='pay'?'':'display:none')+'"><label>กอง</label>'+
       (allGroups.length?allGroups.map(function(g){return '<label class="checkbox-row"><input type="checkbox" class="u-group" value="'+g.id+'" '+(myGr.indexOf(g.id)>=0?'checked':'')+'/> '+esc(g.name)+'</label>'}).join(''):'<div class="field-hint">ยังไม่มีกอง</div>')+'</div>'+
     '<div id="u-scope-hint" style="'+(role0==='line'||role0==='staff'?'':'display:none')+';font-size:0.78rem;color:var(--muted);background:var(--surface);border-radius:10px;padding:10px 12px;margin-top:4px">📍 เลือก<b>กอง</b>ที่สังกัด แล้วไปจัดเข้าบ้านที่หน้า <b>ตั้งค่า → บ้าน</b> — เลือกคนนี้เป็น "พนักงานเจ้าของบ้าน" หรือ "หัวหน้าสาย" ของบ้านในกองนั้น ระบบจะให้สิทธิ์เห็นบ้านอัตโนมัติ</div>'+
     '<div class="modal-foot" style="margin:18px -20px -20px;padding:16px 20px">'+
@@ -310,8 +312,9 @@ function userForm(u){
 function selRole(r){
   document.querySelectorAll('#u-role button').forEach(function(b){b.classList.toggle('sel',b.getAttribute('data-v')===r)});
   document.getElementById('modal-user-body')._role=r;
-  var elGroup=document.getElementById('u-group-wrap');if(elGroup)elGroup.style.display=r!=='owner'?'':'none';
+  var elGroup=document.getElementById('u-group-wrap');if(elGroup)elGroup.style.display=(r!=='owner'&&r!=='pay')?'':'none';
   var elHint=document.getElementById('u-scope-hint');if(elHint)elHint.style.display=(r==='line'||r==='staff')?'':'none';
+  var elPayHint=document.getElementById('u-pay-hint');if(elPayHint)elPayHint.style.display=r==='pay'?'':'none';
 }
 async function saveUser(){
   var name=document.getElementById('u-name').value.trim();
@@ -340,7 +343,7 @@ async function saveUser(){
 
   // sync user_groups (กองที่สังกัด ทุก role ยกเว้น owner) · user_branches (สิทธิ์เห็นบ้าน/สาย) จัดการที่หน้า "บ้าน" ไม่ยุ่งที่นี่
   await _sb.from('user_groups').delete().eq('user_id',uid);
-  if(role!=='owner'&&groupIds.length)
+  if(role!=='owner'&&role!=='pay'&&groupIds.length)
     await _sb.from('user_groups').insert(groupIds.map(function(g){return{user_id:uid,group_id:g}}));
 
   toast(editingUserId?'✅ แก้ไขสำเร็จ':'✅ เพิ่มผู้ใช้สำเร็จ','ok');closeModal('modal-user');await loadAll();

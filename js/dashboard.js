@@ -22,7 +22,7 @@ var NAV_ICONS={
 function navItems(){
   var items=[{k:'customers',t:'ลูกค้า'}];
   if(canEdit())items.push({k:'reports',t:'รายงาน'});
-  items.push({k:'payout',t:'ค่าแรง'});
+  if(!isPay())items.push({k:'payout',t:'ค่าแรง'});
   if(canManageBranches()||canManageGroups()||canManageUsers())items.push({k:'settings',t:'ตั้งค่า'});
   if(isOwner()){
     var un=allAlerts.filter(function(a){return !a.is_read}).length;
