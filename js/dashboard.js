@@ -104,6 +104,9 @@ function renderDashboard(){
   // ยอดเบิก — เงินที่โอนให้ลูกค้าวันนี้ (เปิดใหม่ + เพิ่มยอด)
   var disbToday=allDisbursements.filter(function(d){return d.disburse_date===date&&bids.indexOf(d.branch_id)>=0});
   var disbTotal=disbToday.reduce(function(s,d){return s+ +d.amount},0);
+  // ยอดเงินรอโอน — เงินต้นของสัญญาที่ยังไม่ยืนยันโอน (ชิป "รอโอน")
+  var pendList=custs.filter(function(c){return !c.disbursed&&c.status!=='closed'});
+  var pendTotal=pendList.reduce(function(s,c){return s+ +c.principal},0);
 
   // due today & alerts
   var activeCusts=custs.filter(function(c){return c.status==='normal'||c.status==='overdue'});
@@ -132,6 +135,7 @@ function renderDashboard(){
   var subs=sub('รวมรับวันนี้',total,' is-total')+
     sub('ต้นเก็บคืน',sum.principal)+
     sub('ยอดเบิก',disbTotal,disbTotal>0?' is-out':'')+
+    sub('รอโอน',pendTotal,pendTotal>0?' is-out':'')+
     sub('ดอก',sum.interest)+
     sub('ค่าปรับ',sum.penalty,sum.penalty>0?' is-pen':'')+
     sub('ค่าธรรมเนียม',sum.fee)+
