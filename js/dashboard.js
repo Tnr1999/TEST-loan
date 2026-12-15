@@ -138,7 +138,9 @@ function renderDashboard(){
   // ── สรุปยอดดำ-ทอง: "รวมรับวันนี้" เป็นพระเอก + ตัวเลขอื่นเงียบ (ไม่มีสีรุ้ง) ──
   var total=sum.collected+sum.penalty;
   var sub=function(k,v,ex){return '<div class="sub-item"><span class="sub-k">'+k+'</span><span class="sub-v'+(ex||'')+'">฿'+fmt0(v)+'</span></div>'};
-  var subs=sub('รวมรับวันนี้',total,' is-total')+
+  // role Pay เห็นแค่ ยอดเบิก + รอโอน
+  var subs=isPay()?(sub('ยอดเบิก',disbTotal,' c-amber')+sub('รอโอน',pendTotal,' c-yellow')):
+    sub('รวมรับวันนี้',total,' is-total')+
     sub('ต้นเก็บคืน',sum.principal,' c-green')+
     sub('ยอดเบิก',disbTotal,' c-amber')+
     sub('รอโอน',pendTotal,' c-yellow')+
