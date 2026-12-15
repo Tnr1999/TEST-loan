@@ -102,7 +102,7 @@ function bankOptions(sel){
   if(sel&&!found)opts+='<option value="'+esc(sel)+'" selected>'+esc(sel)+' (เดิม)</option>';
   return opts;
 }
-var ROLE_LABEL={owner:'OWNER',head:'หัวหน้ากอง',line:'หัวหน้าสาย',manager:'หัวหน้าสาย',staff:'พนักงาน',pay:'การเงิน'};
+var ROLE_LABEL={owner:'OWNER',head:'หัวหน้ากอง',line:'หัวหน้าสาย',manager:'หัวหน้าสาย',staff:'พนักงาน',pay:'Pay'};
 
 /* ═══ PERMISSION ═══
    owner        = เห็น/จัดการทั้งระบบ
@@ -124,7 +124,7 @@ function isPay(){return currentUser&&currentUser.role==='pay'}    // การ�
 function canTopupClose(){return isOwner()||isHead()}
 function isStaff(){return currentUser&&currentUser.role==='staff'}
 function canEdit(){return isOwner()||isHead()||isLineHead()||isStaff()}   // รับเงิน/ปิดสินเชื่อ/เพิ่มยอด — ทุก role (ในขอบเขตที่เห็น) — pay ไม่รวม
-function canDisburse(){return isOwner()||isHead()||isPay()}    // ยืนยันโอนเงิน ("เปิด") — Owner + หัวหน้ากอง (ในกองตัวเอง) + การเงิน (ทุกบ้าน)
+function canDisburse(){return isOwner()||isHead()||isPay()}    // ยืนยันโอนเงิน ("เปิด") — Owner + หัวหน้ากอง (ในกองตัวเอง) + Pay (ทุกบ้าน)
 function canReturnCredit(){return isOwner()||isHead()}         // คืนเครดิต (ลูกค้าตายจ่ายเต็มยอด) — Owner + หัวหน้ากอง
 function canDelete(){return isOwner()||isHead()}               // ลบลูกค้า — Owner + หัวหน้ากอง
 function canManageBranches(){return isOwner()}                 // จัดการโครงสร้าง กอง→บ้าน (หน้าตั้งค่า) — Owner เท่านั้น
