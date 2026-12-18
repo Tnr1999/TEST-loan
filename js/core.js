@@ -515,6 +515,7 @@ async function loadAll(){
   var seq=++_loadSeq;
   await purgeOldRecords();
   var recentCut=addDaysISO(todayISO(),-RECENT_DAYS);
+  _recentCut=recentCut;   // ให้ refreshLoan ใช้ช่วงเดียวกัน
 
   // เฟส 1: ตารางเล็ก (กอง/บ้าน/สิทธิ์เห็นบ้าน) — โหลดก่อนเพื่อคำนวณขอบเขตบ้าน (bids) ที่ role นี้เห็น
   // ใช้กรองตารางใหญ่ในเฟส 2-3 — ลด egress จริง (เดิมทุก role โหลดข้อมูลทั้งบริษัทเท่ากันหมด
@@ -673,36 +674,58 @@ async function rebuildAndRender(){
   if(typeof renderAlerts==='function') renderAlerts();
 }
 
-// โหลดเฉพาะสัญญาเดียวหลังบันทึก (loan + ประวัติชำระ + ยอดเบิกของสัญญานั้น) แทนการ loadAll ทั้ง DB — ลด egress ~95%
-// ใช้กับ: รับเงิน/แก้รายการ · ปิดสัญญา · เพิ่มยอด · เปลี่ยนสถานะ/ผ่อนต้น · ยืนยันโอน
-// เพิ่ม/แก้/ลบลูกค้า + หน้าตั้งค่า ยังใช้ loadAll เหมือนเดิม (นานๆ ครั้ง และกระทบหลายตาราง)
-async function refreshLoan(loanId){
+// โหลดเฉพาะสัญญาเดียวหลังบันทึก (loan + ประวัติชำระช่วงล่าสุด + ยอดเบิกของสัญญานั้น) แทนการ loadAll ทั้ง DB — ลด egress ~95%
+// ใช้กับ: รับเงิน/แก้รายการ · ปิดสัญญา · เพิ่มยอด · เปลี่ยนสถานะ/ผ่อนต้น · ยืนยันโอน · เพิ่ม/แก้ลูกค้า
+// ประวัติชำระโหลดเฉพาะ record_date >= _recentCut (ช่วงเดียวกับที่ loadAll โหลดสด) — เดิมดึงทั้งประวัติของสัญญา (ถึง 6 เดือน) ทุกครั้ง
+// ส่วนเก่ากว่านั้นอยู่ในหน่วยความจำจาก loadOlderRecords อยู่แล้ว · sinceDate = วันที่ที่เพิ่งแก้ (บันทึกย้อนหลังเก่ากว่าช่วงล่าสุดต้องรวมด้วย)
+var _recentCut='';           // ตั้งใน loadAll
+var PERSON_COLS='id,full_name,phone,id_card,facebook_url,fb_group_url,bank_name,bank_account';
+async function refreshLoan(loanId,sinceDate){
+  var cut=_recentCut||addDaysISO(todayISO(),-RECENT_DAYS);
+  if(sinceDate&&sinceDate<cut)cut=sinceDate;
   var r=await Promise.all([
     _sb.from('loans').select('*').eq('id',loanId).maybeSingle(),
-    _sb.from('daily_records').select('*').eq('loan_id',loanId).order('record_date').order('created_at'),
+    _sb.from('daily_records').select('*').eq('loan_id',loanId).gte('record_date',cut).order('record_date').order('created_at'),
     _sb.from('disbursements').select('*').eq('loan_id',loanId)
   ]);
   if(r[0].error||r[1].error){await loadAll();return}   // ผิดพลาด → ถอยไปโหลดเต็มแบบเดิม
-  _loanRefreshedAt[loanId]=Date.now();                  // กัน realtime สะท้อนกลับมาโหลดซ้ำ (self-echo)
   var loan=r[0].data,i=allLoans.findIndex(function(l){return l.id===loanId});
   if(!loan){if(i>=0)allLoans.splice(i,1)}               // สัญญาถูกลบระหว่างทาง
   else if(i>=0)allLoans[i]=loan;
   else allLoans.push(loan);
   // สัญญาใหม่จากเครื่องอื่น — ยังไม่มีข้อมูลคนในเครื่องนี้ → ดึงเพิ่มเฉพาะคนนั้น
   if(loan&&!allPersons.some(function(p){return p.id===loan.person_id})){
-    var pr=await _sb.from('persons').select('id,full_name,phone,id_card,facebook_url,fb_group_url,bank_name,bank_account').eq('id',loan.person_id).maybeSingle();
+    var pr=await _sb.from('persons').select(PERSON_COLS).eq('id',loan.person_id).maybeSingle();
     if(pr.data)allPersons.push(pr.data);
   }
-  allRecords=allRecords.filter(function(x){return x.loan_id!==loanId}).concat(r[1].data||[]);
+  allRecords=allRecords.filter(function(x){return !(x.loan_id===loanId&&String(x.record_date)>=cut)}).concat(r[1].data||[]);
   allRecords.sort(function(a,b){return String(a.record_date).localeCompare(String(b.record_date))||String(a.created_at||'').localeCompare(String(b.created_at||''))});
   if(!r[2].error)allDisbursements=allDisbursements.filter(function(x){return x.loan_id!==loanId}).concat(r[2].data||[]);
   await rebuildAndRender();
 }
+// ดึงข้อมูลคนคนเดียวใหม่ (หลังเพิ่ม/แก้ลูกค้า) — ไม่วาดหน้าจอ ผู้เรียกตามด้วย refreshLoan เอง
+async function refreshPerson(pid){
+  if(!pid)return;
+  var r=await _sb.from('persons').select(PERSON_COLS).eq('id',pid).maybeSingle();
+  if(r.error||!r.data)return;
+  var i=allPersons.findIndex(function(x){return x.id===pid});
+  if(i>=0)allPersons[i]=r.data;else allPersons.push(r.data);
+}
+// ลบสัญญาออกจากหน่วยความจำ (พร้อมประวัติ/ยอดเบิกของสัญญานั้น) — ใช้หลังลบลูกค้า และตอน Realtime แจ้งว่าสัญญาถูกลบ
+function dropLoanLocal(id){
+  var had=allLoans.some(function(l){return l.id===id});
+  allLoans=allLoans.filter(function(l){return l.id!==id});
+  allRecords=allRecords.filter(function(r){return r.loan_id!==id});
+  allDisbursements=allDisbursements.filter(function(d){return d.loan_id!==id});
+  return had;
+}
 
 /* ═══ REALTIME — เครื่องอื่นบันทึกปุ๊บ เครื่องนี้เห็นปั๊บ (ไม่ต้องกดรีเฟรช) ═══
-   ฟังการเปลี่ยนแปลงจาก DB (loans / daily_records / disbursements / persons) แล้วโหลดเฉพาะสัญญาที่เปลี่ยนผ่าน refreshLoan
+   ฟังการเปลี่ยนแปลงจาก DB (loans / daily_records / disbursements / persons) แล้ว "merge แถวจาก payload เข้าหน่วยความจำตรงๆ"
+   ไม่ยิง query เพิ่มเลย (เดิมทุกเหตุการณ์ → refreshLoan 3 query + ประวัติทั้งสัญญา ทุกเครื่องที่เห็น = กิน egress หนักสุด)
+   INSERT/UPDATE มีแถวเต็มใน payload · DELETE มีแค่ id (ลบตาม id) · payload ผิดปกติ/ไม่มีแถว = ถอยไปโหลดสัญญานั้นใหม่ (queueLoanRefresh)
    ต้องรัน supabase-migration-phase14-realtime.sql ก่อน (เปิด publication) — ไม่รันก็ไม่พัง แค่ไม่มีอัปเดตสด */
-var _rtChannel=null,_rtPending={},_rtFlush=null,_loanRefreshedAt={};
+var _rtChannel=null,_rtPending={},_rtFlush=null,_loanRefreshedAt={},_rtRenderTimer=null,_rtNeedSort=false;
 // เหตุการณ์นี้อยู่ในขอบเขตที่ role นี้เห็นไหม — owner เห็นหมด · role อื่นข้ามสัญญา/ยอดเบิกของบ้านที่ไม่เห็น
 // (เดิมทุกคนโหลดสัญญาของทั้งบริษัทซ้ำทุกครั้งที่ใครรับเงิน → เปลือง egress + ข้อมูลบ้านอื่นปนเข้า allLoans/allRecords)
 // rec = แถวใหม่/เก่าจาก payload · loans/disbursements มี branch_id · daily_records มีแค่ loan_id (ต้องเป็นสัญญาที่เรามีอยู่แล้ว)
@@ -711,53 +734,127 @@ function rtInScope(rec,loanId){
   if(rec&&rec.branch_id!=null)return myBranchIds().indexOf(rec.branch_id)>=0;
   return allLoans.some(function(l){return l.id===loanId});   // DELETE ไม่มี branch_id → ดูว่าเป็นสัญญาที่เรามีไหม
 }
+// payload จาก Realtime ส่ง timestamptz เป็น "2026-12-18 11:00:00.123+00" (ต่างจาก REST ที่เป็น ISO) — ทำให้เหมือน REST
+// กัน new Date() บนมือถือบางรุ่นอ่านไม่ออก + เทียบ/เรียง created_at ให้ตรงกับแถวที่โหลดจาก REST
+function rtNormRow(row){
+  var o={};
+  Object.keys(row).forEach(function(k){
+    var v=row[k];
+    if(typeof v==='string'&&/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d/.test(v)){
+      v=v.replace(' ','T');
+      if(/[+-]\d\d$/.test(v))v+=':00';
+    }
+    o[k]=v;
+  });
+  return o;
+}
+function rtSameRow(a,b){
+  var ks=Object.keys(a).concat(Object.keys(b));
+  for(var i=0;i<ks.length;i++){var k=ks[i];if(String(a[k])!==String(b[k])&&!(a[k]==null&&b[k]==null))return false}
+  return true;
+}
+// upsert แถวตาม id ลงอาร์เรย์ — คืน true เมื่อมีการเปลี่ยนจริง (แถวเหมือนเดิม = false → ไม่ต้องวาดหน้าจอใหม่ เช่น echo ของที่เครื่องนี้เพิ่งบันทึกเอง)
+function rtUpsert(arr,row){
+  for(var i=0;i<arr.length;i++){
+    if(arr[i].id===row.id){
+      var merged=Object.assign({},arr[i],row);
+      if(rtSameRow(arr[i],merged))return false;
+      arr[i]=merged;return true;
+    }
+  }
+  arr.push(row);return true;
+}
+// รวมการวาดหน้าจอของเหตุการณ์ที่มาติดๆ กัน (300ms) — เรียงประวัติครั้งเดียวต่อรอบ + วาดรายละเอียดที่เปิดค้างใหม่
+function rtScheduleRender(){
+  clearTimeout(_rtRenderTimer);
+  _rtRenderTimer=setTimeout(async function(){
+    if(_rtNeedSort){
+      _rtNeedSort=false;
+      allRecords.sort(function(a,b){return String(a.record_date).localeCompare(String(b.record_date))||String(a.created_at||'').localeCompare(String(b.created_at||''))});
+    }
+    await rebuildAndRender();
+    if(document.getElementById('modal-detail').classList.contains('open')&&currentDetailId
+       &&allCustomers.some(function(c){return c.id===currentDetailId}))openDetail(currentDetailId);
+  },300);
+}
+// ประมวลผลเหตุการณ์ 1 รายการ — table: loans | daily_records | disbursements
+function rtApply(table,p){
+  var isDel=p.eventType==='DELETE';
+  var row=(!isDel&&p.new&&p.new.id)?rtNormRow(p.new):null;
+  if(!isDel&&!row){   // payload ไม่มีแถว (ผิดปกติ) → โหลดสัญญานั้นใหม่แบบเดิม
+    var fl=(p.new&&(table==='loans'?p.new.id:p.new.loan_id))||(p.old&&(table==='loans'?p.old.id:p.old.loan_id));
+    if(fl&&rtInScope(p.new,fl))queueLoanRefresh(fl);
+    return;
+  }
+  if(isDel){
+    var oid=p.old&&p.old.id;if(!oid)return;
+    var gone=false;
+    if(table==='loans')gone=dropLoanLocal(oid);
+    else if(table==='daily_records'){var n0=allRecords.length;allRecords=allRecords.filter(function(r){return r.id!==oid});gone=allRecords.length!==n0}
+    else{var n1=allDisbursements.length;allDisbursements=allDisbursements.filter(function(d){return d.id!==oid});gone=allDisbursements.length!==n1}
+    if(gone)rtScheduleRender();
+    return;
+  }
+  var changed=false;
+  if(table==='loans'){
+    if(!rtInScope(row,row.id))return;
+    var isNew=!allLoans.some(function(l){return l.id===row.id});
+    changed=rtUpsert(allLoans,row);
+    // สัญญาใหม่ของคนที่ยังไม่มีในเครื่อง → ดึงข้อมูลคนคนเดียว (ไม่ดึงทั้งตาราง)
+    if(isNew&&!allPersons.some(function(x){return x.id===row.person_id})){
+      _sb.from('persons').select(PERSON_COLS).eq('id',row.person_id).maybeSingle().then(function(r){
+        if(r&&r.data&&!allPersons.some(function(x){return x.id===r.data.id})){allPersons.push(r.data);rtScheduleRender()}
+      });
+    }
+  }else if(table==='daily_records'){
+    if(!rtInScope(null,row.loan_id))return;
+    row.customer_id=row.loan_id;   // alias เหมือน rebuildAndRender
+    changed=rtUpsert(allRecords,row);
+    if(changed)_rtNeedSort=true;
+  }else{
+    if(!rtInScope(row,row.loan_id))return;
+    changed=rtUpsert(allDisbursements,row);
+  }
+  if(changed)rtScheduleRender();
+}
 function startRealtime(){
   if(_rtChannel||typeof _sb.channel!=='function')return;   // mock/เวอร์ชันเก่าไม่มี channel = ข้ามเงียบๆ
   try{
     _rtChannel=_sb.channel('db-live')
-      .on('postgres_changes',{event:'*',schema:'public',table:'loans'},function(p){
-        var lid=(p.new&&p.new.id)||(p.old&&p.old.id);if(lid&&rtInScope(p.new,lid))queueLoanRefresh(lid);
-      })
-      .on('postgres_changes',{event:'*',schema:'public',table:'daily_records'},function(p){
-        var lid=(p.new&&p.new.loan_id)||(p.old&&p.old.loan_id);
-        // daily_records ไม่มี branch_id → ส่ง null ให้เช็คจาก allLoans (สัญญานอกขอบเขตไม่อยู่ในเครื่อง = ข้าม)
-        if(lid&&rtInScope(null,lid))queueLoanRefresh(lid);
-      })
-      .on('postgres_changes',{event:'*',schema:'public',table:'disbursements'},function(p){
-        var lid=(p.new&&p.new.loan_id)||(p.old&&p.old.loan_id);if(lid&&rtInScope(p.new,lid))queueLoanRefresh(lid);
-      })
+      .on('postgres_changes',{event:'*',schema:'public',table:'loans'},function(p){rtApply('loans',p)})
+      .on('postgres_changes',{event:'*',schema:'public',table:'daily_records'},function(p){rtApply('daily_records',p)})
+      .on('postgres_changes',{event:'*',schema:'public',table:'disbursements'},function(p){rtApply('disbursements',p)})
       .on('postgres_changes',{event:'*',schema:'public',table:'persons'},function(p){
         // sync คนให้ครบทุกแบบ — ถ้าปล่อยให้เครื่องจำ "คนที่ถูกลบ" ค้างไว้ เพิ่มลูกค้าซ้ำจะชน FK loans_person_id_fkey
         if(p.eventType==='DELETE'){
           var did=p.old&&p.old.id;if(!did)return;
-          allPersons=allPersons.filter(function(x){return x.id!==did});rebuildAndRender();return;
+          allPersons=allPersons.filter(function(x){return x.id!==did});rtScheduleRender();return;
         }
         if(!p.new||!p.new.id)return;
         var i=allPersons.findIndex(function(x){return x.id===p.new.id});
-        if(i>=0)allPersons[i]=Object.assign({},allPersons[i],p.new);
-        else if(isOwner())allPersons.push(p.new);   // role อื่น: คนใหม่ในขอบเขตจะมาพร้อมสัญญา (refreshLoan ดึงเอง) — ไม่ดันคนบ้านอื่นเข้าเครื่อง
+        if(i>=0){
+          var merged=Object.assign({},allPersons[i],p.new);
+          if(rtSameRow(allPersons[i],merged))return;   // ไม่มีอะไรเปลี่ยน (echo ของที่เครื่องนี้เพิ่งแก้เอง)
+          allPersons[i]=merged;
+        }
+        else if(isOwner())allPersons.push(p.new);   // role อื่น: คนใหม่ในขอบเขตจะมาพร้อมสัญญา (ดึงเอง) — ไม่ดันคนบ้านอื่นเข้าเครื่อง
         else return;
-        rebuildAndRender();
+        rtScheduleRender();
       })
       .subscribe();
   }catch(e){_rtChannel=null}
 }
 function stopRealtime(){
   if(_rtChannel){try{_sb.removeChannel(_rtChannel)}catch(e){}_rtChannel=null}
-  _rtPending={};clearTimeout(_rtFlush);
+  _rtPending={};clearTimeout(_rtFlush);clearTimeout(_rtRenderTimer);
 }
-// รวมเหตุการณ์ที่มาติดๆ กัน (debounce 600ms) แล้วโหลดทีละสัญญา — ข้ามสัญญาที่เครื่องนี้เพิ่งโหลดเอง (self-echo ภายใน 3 วิ)
+// ทางสำรอง: payload ผิดปกติ → โหลดสัญญานั้นใหม่ (debounce 600ms)
 function queueLoanRefresh(loanId){
-  if(Date.now()-(_loanRefreshedAt[loanId]||0)<3000)return;
   _rtPending[loanId]=1;
   clearTimeout(_rtFlush);
   _rtFlush=setTimeout(async function(){
     var ids=Object.keys(_rtPending);_rtPending={};
-    for(var i=0;i<ids.length;i++){
-      if(Date.now()-(_loanRefreshedAt[ids[i]]||0)<3000)continue;
-      await refreshLoan(ids[i]);
-    }
-    // ถ้าหน้ารายละเอียดเปิดอยู่ → วาดเนื้อหาใหม่ให้เห็นยอดล่าสุด (เฉพาะเมื่อสัญญายังอยู่)
+    for(var i=0;i<ids.length;i++)await refreshLoan(ids[i]);
     if(document.getElementById('modal-detail').classList.contains('open')&&currentDetailId
        &&allCustomers.some(function(c){return c.id===currentDetailId}))openDetail(currentDetailId);
   },600);
@@ -779,14 +876,14 @@ function buildCustomers(){
 }
 
 /* ═══ AUTO OVERDUE ═══ */
+// คำนวณสถานะ "ค้าง" ฝั่งเครื่องเท่านั้น ไม่เขียนลง DB — เดิมทุกเครื่องเขียน status='overdue' ให้ทุกสัญญาที่เลยกำหนดทุกครั้งที่วาดหน้าจอ
+// ข้ามวันแล้วเครื่องแรกที่เปิดเขียนเป็นร้อยแถว → Realtime ส่งเหตุการณ์ถึงทุกเครื่อง (พายุ egress) · ทุกเครื่องคำนวณจากวันที่ได้ผลตรงกันอยู่แล้ว
+// (แถวใน DB ที่เป็น 'overdue' อยู่แล้วคงไว้ได้ ไม่ต้องเคลียร์ · รับเงินแล้วระบบเขียนกลับเป็น 'normal' ตามเดิม)
 async function autoUpdateOverdue(){
-  var t=todayISO(), toFlag=[];
+  var t=todayISO();
   allCustomers.forEach(function(c){
-    if(c.status==='normal'&&isOverdue(c,t)){c.status='overdue';toFlag.push(c.id);}
+    if(c.status==='normal'&&isOverdue(c,t))c.status='overdue';
   });
-  if(toFlag.length){
-    await _sb.from('loans').update({status:'overdue'}).in('id',toFlag);
-  }
 }
 
 // กองที่เข้าถึงได้ = กองที่มีบ้านที่เราเห็น

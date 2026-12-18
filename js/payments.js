@@ -287,7 +287,7 @@ async function savePayment(){
   if(fl.data.status==='closed'||round2(fl.data.remaining_principal)!==round2(c.remaining_principal)
      ||(fl.data.last_collection_date||null)!==(c.last_collection_date||null)||liveIds!==memIds){
     toast('ข้อมูลสัญญานี้เพิ่งถูกเปลี่ยนจากเครื่องอื่น — โหลดใหม่แล้ว กรุณาตรวจแล้วบันทึกอีกครั้ง','err');
-    closeModal('modal-payment');await refreshLoan(custId);return;
+    closeModal('modal-payment');await refreshLoan(custId,date);return;
   }
 
   // เขียนทุกรายการของวัน (delta อาจเปลี่ยนเมื่อแก้ไขรายการกลางวัน) + insert รายการใหม่
@@ -304,7 +304,7 @@ async function savePayment(){
       if(i>0){
         // เขียนไปแล้วบางรายการ — ห้ามให้กดบันทึกซ้ำ (จะได้แถวซ้ำ) โหลดสถานะจริงมาให้ตรวจแทน
         toast('บันทึกไม่ครบ: '+res.error.message+' — โหลดข้อมูลล่าสุดแล้ว กรุณาตรวจรายการก่อนบันทึกใหม่','err');
-        closeModal('modal-payment');await refreshLoan(custId);return;
+        closeModal('modal-payment');await refreshLoan(custId,date);return;
       }
       toast('บันทึกล้มเหลว: '+res.error.message,'err');btn.disabled=false;btn.textContent='บันทึก';return;
     }
@@ -323,11 +323,11 @@ async function savePayment(){
   if(up.error){
     // รายการรับเงินถูกบันทึกแล้วแต่ยอดสัญญายังไม่อัปเดต — บอกให้ชัด ห้ามกดบันทึกซ้ำ
     toast('⚠️ บันทึกรายการแล้วแต่อัปเดตยอดสัญญาไม่สำเร็จ: '+up.error.message+' — ห้ามบันทึกซ้ำ แจ้ง Owner ตรวจ','err');
-    closeModal('modal-payment');await refreshLoan(custId);return;
+    closeModal('modal-payment');await refreshLoan(custId,date);return;
   }
 
   toast(recId?'✅ แก้ไขสำเร็จ':'✅ บันทึกสำเร็จ','ok');
   closeModal('modal-payment');
-  await refreshLoan(custId);   // โหลดเฉพาะสัญญานี้ ไม่ดึงทั้ง DB (ประหยัด egress)
+  await refreshLoan(custId,date);   // โหลดเฉพาะสัญญานี้ ไม่ดึงทั้ง DB (ประหยัด egress)
   if(document.getElementById('modal-detail').classList.contains('open')&&currentDetailId)openDetail(currentDetailId);
 }

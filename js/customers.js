@@ -562,10 +562,15 @@ async function doDeleteCustomer(id){
   var res=await _sb.from('loans').delete().eq('id',id);
   if(res.error){toast('ลบล้มเหลว: '+res.error.message,'err');return}
   // ถ้าคนนี้ไม่มีสัญญาอื่นเหลือแล้ว → ลบข้อมูลคนทิ้งด้วย
+  var personGone=false;
   if(personId&&!(await personHasLoans(personId))){
     await _sb.from('persons').delete().eq('id',personId);
+    personGone=true;
   }
-  toast('✅ ลบลูกค้าแล้ว','ok');closeModal('modal-detail');await loadAll();
+  // ลบออกจากหน่วยความจำตรงๆ ไม่ loadAll ทั้งก้อน (ประหยัด egress) — Realtime ของเครื่องอื่นจัดการเองจาก payload
+  dropLoanLocal(id);
+  if(personGone)allPersons=allPersons.filter(function(x){return x.id!==personId});
+  toast('✅ ลบลูกค้าแล้ว','ok');closeModal('modal-detail');await rebuildAndRender();
 }
 
 /* ── customer form ── */
@@ -752,7 +757,7 @@ async function _saveCustomerImpl(){
       logAlert('maybe_dup',{person_id:cc.person_id,person_name:name,branch_id:cc.branch_id,loan_id:cc.id,
         message:'แก้ไขข้อมูลลูกค้าแล้วใกล้เคียงกับคนอื่น: '+cd,meta:{candidate_ids:nd.map(function(x){return x.person.id}),edited:true}});
     }
-    toast('✅ แก้ไขสำเร็จ','ok');closeModal('modal-customer');await loadAll();openDetail(editingCustId);return;
+    toast('✅ แก้ไขสำเร็จ','ok');closeModal('modal-customer');await refreshPerson(cc.person_id);await refreshLoan(editingCustId);openDetail(editingCustId);return;
   }
 
   if(!canAddCustomer()){toast('คุณไม่มีสิทธิ์เพิ่มลูกค้า','err');return}
@@ -877,6 +882,6 @@ async function _saveCustomerImpl(){
   var okMsg=reloanPersonId?'เปิดยอดใหม่สำเร็จ':'✅ เพิ่มลูกค้าสำเร็จ';
   reloanPersonId=null;
   custView='pending';   // สลับลิสต์ไปชิป "รอโอน" ให้เห็นคนที่เพิ่งเพิ่มทันที (ลูกค้าใหม่เริ่มที่สถานะรอยืนยันโอน ไม่อยู่ในลิสต์เก็บเงิน)
-  toast(okMsg,'ok');closeModal('modal-customer');await loadAll();openDetail(res.data.id);
+  toast(okMsg,'ok');closeModal('modal-customer');await refreshPerson(personId);await refreshLoan(res.data.id);openDetail(res.data.id);   // โหลดเฉพาะคน+สัญญานี้ ไม่ loadAll ทั้งก้อน
 }
 
