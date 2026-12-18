@@ -103,7 +103,8 @@ function renderDashboard(){
     if(r.payment_status!=='unpaid')a.paid++;return a;
   },{collected:0,interest:0,wage:0,principal:0,penalty:0,fee:0,paid:0});
   // เงินต้นคงค้างในตลาด (ปัจจุบัน) = สัญญาที่ยังไม่ปิด
-  var outstanding=custs.filter(function(c){return c.status!=='closed'}).reduce(function(s,c){return s+ +c.remaining_principal},0);
+  // ไม่นับสัญญาที่ยังรอโอน (เงินยังไม่ออกจริง — ไปอยู่ช่อง "รอโอน" แล้ว) · สถานะ "ตาย" ยังนับ (หนี้ยังไม่ตัด)
+  var outstanding=custs.filter(function(c){return c.status!=='closed'&&c.disbursed}).reduce(function(s,c){return s+ +c.remaining_principal},0);
   // ยอดเบิก — เงินที่โอนให้ลูกค้าวันนี้ (เปิดใหม่ + เพิ่มยอด)
   var disbToday=allDisbursements.filter(function(d){return d.disburse_date===date&&bids.indexOf(d.branch_id)>=0});
   var disbTotal=disbToday.reduce(function(s,d){return s+ +d.amount},0);

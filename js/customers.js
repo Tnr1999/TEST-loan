@@ -508,12 +508,12 @@ async function undoDisburse(id){
 }
 async function doCloseLoan(id){
   if(!canTopupClose()){toast('กดปิดสินเชื่อได้เฉพาะ Owner หรือหัวหน้ากอง — รับเงินครบยอดปิดจะปิดให้เองอัตโนมัติ','err');return}
-  var c=allCustomers.find(function(x){return x.id===id});var ca=closeAmount(c);
-  var ok=await showConfirm({icon:'✓',title:'ปิดสินเชื่อ',msg:'ยอดปิดสินเชื่อ ฿'+fmt(ca)+'\nการปิดไม่สามารถยกเลิกได้',okText:'ปิดสินเชื่อ',okClass:'btn-green'});
-  if(!ok)return;
-  var res=await _sb.from('loans').update({status:'closed',close_amount:ca}).eq('id',id);
-  if(res.error){toast('ล้มเหลว: '+res.error.message,'err');return}
-  toast('✅ ปิดสินเชื่อสำเร็จ ยอด ฿'+fmt(ca),'ok');await refreshLoan(id);openDetail(id);
+  var c=allCustomers.find(function(x){return x.id===id});if(!c)return;
+  // เปิดหน้ารับเงินพร้อมกรอกยอดปิดให้ — เงินเข้าเส้นทาง savePayment (สร้างรายการรับเงิน+ค่าแรง+ปิดสัญญา)
+  // เดิมปุ่มนี้แค่เปลี่ยนสถานะเป็นปิด ไม่สร้างรายการ เงินที่ปิดจึงไม่เข้า รวมรับ/ต้นเก็บคืน/ค่าแรง
+  closeModal('modal-detail');
+  openPayment(id,todayISO());
+  if(document.getElementById('modal-payment').classList.contains('open'))setPayAmt(closeAmount(c,todayISO()));
 }
 // ปิดสัญญาลูกค้าตายโดยไม่ได้รับเงินคืน (ตัดหนี้สูญ) — Owner เท่านั้น ต่างจาก "คืนเครดิต" ที่ต้องจ่ายเต็มยอดก่อนปิด
 async function closeLostLoan(id){
@@ -706,7 +706,20 @@ function selPrincipalCustom(){
 function onPrincipalCustomInput(){
   document.getElementById('modal-customer-body')._principal=+document.getElementById('f-principal-custom').value||null;
 }
+// กันกดซ้ำ — เดิมปุ่มถูกปิดหลังรอ DB ไปแล้ว (เช็คเลขบัตร/สัญญาเดิม) กดรัวๆ จึงผ่านการเช็คทั้งสองรอบแล้วได้ 2 สัญญา
+// ธงนี้ตั้งตั้งแต่บรรทัดแรก ปล่อยเมื่อจบทุกทางออก (รวมเคส error) · ใช้ได้ทั้งโหมดเพิ่ม/เปิดยอดใหม่/แก้ไข
+var _savingCust=false;
 async function saveCustomer(){
+  if(_savingCust)return;
+  _savingCust=true;
+  var b0=document.getElementById('cust-save-btn');if(b0)b0.disabled=true;
+  try{await _saveCustomerImpl();}
+  finally{
+    _savingCust=false;
+    var b1=document.getElementById('cust-save-btn');if(b1&&b1.innerHTML.indexOf('spin')<0)b1.disabled=false;
+  }
+}
+async function _saveCustomerImpl(){
   var name=document.getElementById('f-name').value.trim();
   if(!name){toast('กรุณากรอกชื่อ','err');return}
   var btn=document.getElementById('cust-save-btn');

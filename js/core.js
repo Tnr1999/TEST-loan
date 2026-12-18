@@ -703,18 +703,28 @@ async function refreshLoan(loanId){
    ฟังการเปลี่ยนแปลงจาก DB (loans / daily_records / disbursements / persons) แล้วโหลดเฉพาะสัญญาที่เปลี่ยนผ่าน refreshLoan
    ต้องรัน supabase-migration-phase14-realtime.sql ก่อน (เปิด publication) — ไม่รันก็ไม่พัง แค่ไม่มีอัปเดตสด */
 var _rtChannel=null,_rtPending={},_rtFlush=null,_loanRefreshedAt={};
+// เหตุการณ์นี้อยู่ในขอบเขตที่ role นี้เห็นไหม — owner เห็นหมด · role อื่นข้ามสัญญา/ยอดเบิกของบ้านที่ไม่เห็น
+// (เดิมทุกคนโหลดสัญญาของทั้งบริษัทซ้ำทุกครั้งที่ใครรับเงิน → เปลือง egress + ข้อมูลบ้านอื่นปนเข้า allLoans/allRecords)
+// rec = แถวใหม่/เก่าจาก payload · loans/disbursements มี branch_id · daily_records มีแค่ loan_id (ต้องเป็นสัญญาที่เรามีอยู่แล้ว)
+function rtInScope(rec,loanId){
+  if(isOwner())return true;
+  if(rec&&rec.branch_id!=null)return myBranchIds().indexOf(rec.branch_id)>=0;
+  return allLoans.some(function(l){return l.id===loanId});   // DELETE ไม่มี branch_id → ดูว่าเป็นสัญญาที่เรามีไหม
+}
 function startRealtime(){
   if(_rtChannel||typeof _sb.channel!=='function')return;   // mock/เวอร์ชันเก่าไม่มี channel = ข้ามเงียบๆ
   try{
     _rtChannel=_sb.channel('db-live')
       .on('postgres_changes',{event:'*',schema:'public',table:'loans'},function(p){
-        var lid=(p.new&&p.new.id)||(p.old&&p.old.id);if(lid)queueLoanRefresh(lid);
+        var lid=(p.new&&p.new.id)||(p.old&&p.old.id);if(lid&&rtInScope(p.new,lid))queueLoanRefresh(lid);
       })
       .on('postgres_changes',{event:'*',schema:'public',table:'daily_records'},function(p){
-        var lid=(p.new&&p.new.loan_id)||(p.old&&p.old.loan_id);if(lid)queueLoanRefresh(lid);
+        var lid=(p.new&&p.new.loan_id)||(p.old&&p.old.loan_id);
+        // daily_records ไม่มี branch_id → ส่ง null ให้เช็คจาก allLoans (สัญญานอกขอบเขตไม่อยู่ในเครื่อง = ข้าม)
+        if(lid&&rtInScope(null,lid))queueLoanRefresh(lid);
       })
       .on('postgres_changes',{event:'*',schema:'public',table:'disbursements'},function(p){
-        var lid=(p.new&&p.new.loan_id)||(p.old&&p.old.loan_id);if(lid)queueLoanRefresh(lid);
+        var lid=(p.new&&p.new.loan_id)||(p.old&&p.old.loan_id);if(lid&&rtInScope(p.new,lid))queueLoanRefresh(lid);
       })
       .on('postgres_changes',{event:'*',schema:'public',table:'persons'},function(p){
         // sync คนให้ครบทุกแบบ — ถ้าปล่อยให้เครื่องจำ "คนที่ถูกลบ" ค้างไว้ เพิ่มลูกค้าซ้ำจะชน FK loans_person_id_fkey
@@ -725,7 +735,8 @@ function startRealtime(){
         if(!p.new||!p.new.id)return;
         var i=allPersons.findIndex(function(x){return x.id===p.new.id});
         if(i>=0)allPersons[i]=Object.assign({},allPersons[i],p.new);
-        else allPersons.push(p.new);
+        else if(isOwner())allPersons.push(p.new);   // role อื่น: คนใหม่ในขอบเขตจะมาพร้อมสัญญา (refreshLoan ดึงเอง) — ไม่ดันคนบ้านอื่นเข้าเครื่อง
+        else return;
         rebuildAndRender();
       })
       .subscribe();

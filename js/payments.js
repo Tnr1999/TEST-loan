@@ -22,7 +22,7 @@ function hhmm(ts){if(!ts)return'';try{return new Date(ts).toLocaleTimeString('th
 // คำนวณ "ส่วนต่าง" ของแต่ละรายการแบบสะสม (ดอกคิดรอบเดียว)
 // advance=true → ส่วนเกินดอกงวดนี้ตีเป็น "ดอกล่วงหน้า" (ข้ามงวดถัดไป) แทนการหักเงินต้น
 function computeDayDeltas(baseC0,entries,advance,date){
-  var prevInt=0,prevPrin=0,prevWage=0,cumPaid=0,cumPen=0,out=[],closing=false,remaining=baseC0.remaining_principal;
+  var prevInt=0,prevPrin=0,prevWage=0,cumPaid=0,cumPen=0,out=[],closing=false,remaining=baseC0.remaining_principal,shortOfClose=false,closeNeeded=0;
   entries.forEach(function(e){
     cumPaid=round2(cumPaid+(+e.amount_paid||0));
     cumPen=round2(cumPen+(+e.penalty||0));
@@ -38,14 +38,19 @@ function computeDayDeltas(baseC0,entries,advance,date){
     });
     prevInt=cum.interest_collected;prevPrin=cum.principal_reduced;prevWage=cum.wage;
     closing=!!cum.closing;remaining=cum.remaining_principal;
+    shortOfClose=!!cum.shortOfClose;closeNeeded=cum.closeNeeded;
   });
-  return{deltas:out,closing:closing,remaining:remaining};
+  return{deltas:out,closing:closing,remaining:remaining,shortOfClose:shortOfClose,closeNeeded:closeNeeded};
 }
 
 function openPayment(custId,date,editId){
   if(!canEdit()){toast('คุณไม่มีสิทธิ์รับเงิน','err');return}
   var c=allCustomers.find(function(x){return x.id===custId});if(!c)return;
   if(c.status==='lost'&&!canReturnCredit()){toast('คืนเครดิต (ลูกค้าตาย) ได้เฉพาะ Owner หรือหัวหน้ากอง','err');return}
+  // สัญญาปิดแล้ว = รับเงินไม่ได้ (เดิมเปิดได้ → เกิดแถว "ไม่จ่าย" ขยะ/เปิดสัญญาที่ปิดแล้วกลับมา)
+  if(c.status==='closed'){toast('สัญญานี้ปิดแล้ว — รับเงินไม่ได้','err');return}
+  // ต้นเหลือ 0 แต่สัญญายังเปิดค้าง (ข้อมูลเก่าจากบั๊กจ่ายไม่ครบยอดปิด) → ปิดสัญญาให้ ไม่เปิดหน้ารับเงิน
+  if(+c.remaining_principal<=0&&c.status!=='lost'){closeZeroPrincipalLoan(c);return}
   var recs=dayRecords(custId,date);
   var editRec=editId?recs.find(function(r){return r.id===editId}):null;
   var mode=editRec?'edit':(recs.length?'add':'new');
@@ -126,7 +131,15 @@ function openPayment(custId,date,editId){
   openModal('modal-payment');
   updatePayCalc();
 }
-function setPayAmt(v){document.getElementById('pay-amount').value=v;updatePayCalc()}
+function setPayAmt(v){var el=document.getElementById('pay-amount');if(!el)return;el.value=v;updatePayCalc()}
+// สัญญาที่ต้นเหลือ 0 แต่ยังไม่ปิด — ยืนยันแล้วปิดให้ (ไม่สร้างรายการรับเงิน ไม่มีเงินเข้า)
+async function closeZeroPrincipalLoan(c){
+  var ok=await showConfirm({icon:'✓',title:'ปิดสัญญา',msg:'"'+c.full_name+'" เงินต้นเหลือ ฿0 แล้วแต่สัญญายังเปิดค้างอยู่\nปิดสัญญาเลยไหม? (ไม่มีรายการรับเงินเกิดขึ้น)',okText:'ปิดสัญญา',okClass:'btn-green'});
+  if(!ok)return;
+  var res=await _sb.from('loans').update({status:'closed'}).eq('id',c.id).eq('remaining_principal',0);
+  if(res.error){toast('ล้มเหลว: '+res.error.message,'err');return}
+  toast('✅ ปิดสัญญาแล้ว','ok');await refreshLoan(c.id);
+}
 // เปิดช่องค่าปรับ (พับไว้เป็นค่าเริ่มต้น กันเผลอกรอกซ้ำกับช่องจำนวนเงิน)
 function showPenaltyField(){
   var f=document.getElementById('pen-field'),a=document.getElementById('pen-add');
@@ -158,10 +171,16 @@ function payCalc(c,amt,pen,advance,date){
   // วันเบิก due=0 (วันนี้ฟรี) → จ่ายล่วงหน้าได้เต็มจำนวน (per>0 พอ ไม่ต้องรอ due>0)
   var calc=(advance&&interestPerCycle(c)>0&&amt>due)?calcAdvance(c,amt,pen,due):calcPayment(c,amt,pen,date);
   // กันต้นติดลบ: หักต้นได้ไม่เกินต้นคงเหลือ
-  if(calc.principal_reduced>c.remaining_principal){
+  // จ่ายพอล้างต้นแต่ "ยังไม่ถึงยอดปิด" (ขาดค่าธรรมเนียมบ้าน) → ห้ามบันทึก (shortOfClose) ต้องจ่ายครบยอดปิดถึงจะปิดสัญญา
+  // เดิมต้นถูกตัดเหลือ 0 แต่สัญญายังเปิดค้าง (สัญญา "ต้น ฿0 ยังไม่ปิด") แล้วรับเงิน ฿0 ซ้ำเกิดแถว "ไม่จ่าย/ต้น ฿0"
+  var shortOfClose=false;
+  if(calc.principal_reduced>=c.remaining_principal&&c.remaining_principal>0){
+    shortOfClose=true;
     calc.principal_reduced=+c.remaining_principal;
     calc.remaining_principal=0;
   }
+  calc.shortOfClose=shortOfClose;
+  calc.closeNeeded=close;
   calc.closing=false;
   if(calc.advance_cycles==null)calc.advance_cycles=0;
   return calc;
@@ -205,12 +224,16 @@ function updatePayCalc(){
   var cumPen=entries.reduce(function(s,e){return s+ +(e.penalty||0)},0);
   var calc=payCalc(baseC0,cumPaid,cumPen,inp.advance,_payCtx.date);
 
-  var lbl=calc.closing?['✓ ปิดสัญญา','var(--green)']
+  // จ่ายพอล้างต้นแต่ไม่ถึงยอดปิด → บันทึกไม่ได้ (ต้องจ่ายครบยอดปิด หรือจ่ายน้อยลง)
+  var saveBtn=document.getElementById('pay-save-btn');if(saveBtn)saveBtn.disabled=!!calc.shortOfClose;
+  var lbl=calc.shortOfClose?['⚠ ไม่ถึงยอดปิด','var(--red)']
+    :calc.closing?['✓ ปิดสัญญา','var(--green)']
     :calc.payment_status==='advance'?['จ่ายล่วงหน้า +'+calc.advance_cycles+' งวด','var(--purple)']
     :{unpaid:['ไม่จ่าย','var(--muted)'],partial:['จ่ายบางส่วน','var(--amber)'],exact:['จ่ายครบดอก','var(--green)'],overpaid:['จ่ายเกิน (หักต้น)','var(--cyan)'],closed:['✓ ปิดสัญญา','var(--green)']}[calc.payment_status];
   var multi=recs.length>0;
   var h='<div class="calc-box"><div class="calc-title">ผลการคำนวณ'+(multi?' (รวมทั้งวัน)':'')+'</div>'+
     '<div class="calc-row"><span class="k">สถานะ</span><span class="v" style="color:'+lbl[1]+'">'+lbl[0]+'</span></div>';
+  if(calc.shortOfClose)h+='<div class="field-hint" style="color:var(--red);margin:6px 0">จ่ายถึงต้นแล้วแต่ยังไม่ครบยอดปิด ฿'+fmt(calc.closeNeeded)+' (ขาดค่าธรรมเนียมบ้าน) — ต้องจ่ายครบยอดปิดถึงจะปิดสัญญาได้ หรือจ่ายให้น้อยกว่านี้</div>';
   // ค้างหลายงวด → โชว์ยอดดอกสะสมให้คนเก็บเห็นชัด
   var cyc=cyclesDue(baseC0,_payCtx.date);
   if(cyc>1&&!baseC0.principal_only)h+='<div class="calc-row"><span class="k" style="color:var(--red)">ดอกค้างสะสม '+cyc+' งวด</span><span class="v" style="color:var(--red)">฿'+fmt(interestDue(baseC0,_payCtx.date))+'</span></div>';
@@ -236,12 +259,15 @@ async function savePayment(){
   var c=allCustomers.find(function(x){return x.id===custId});
   if(c&&c.status==='lost'&&!canReturnCredit()){toast('คืนเครดิต (ลูกค้าตาย) ได้เฉพาะ Owner หรือหัวหน้ากอง','err');return}
   if(date>todayISO()){toast('บันทึกได้เฉพาะวันนี้หรือย้อนหลัง','err');return;}
+  if(c&&c.status==='closed'){toast('สัญญานี้ปิดแล้ว — รับเงินไม่ได้','err');return}
   var inp=readPayInputs(),amt=inp.amt,pen=inp.pen;
 
   var recs=dayRecords(custId,date);
   var baseC0=dayBaseCustomer(c,recs);
   var entries=buildDayEntries(recs,recId,amt,pen,{_new:true,recorded_by:currentUser.id});
   var R=computeDayDeltas(baseC0,entries,inp.advance,date);
+  // จ่ายพอล้างต้นแต่ไม่ถึงยอดปิด → บล็อก (ต้องจ่ายครบยอดปิดถึงจะปิดสัญญา)
+  if(R.shortOfClose){toast('ยังไม่ถึงยอดปิด ฿'+fmt(R.closeNeeded)+' — ต้องจ่ายครบยอดปิด (รวมค่าธรรมเนียมบ้าน) หรือจ่ายให้น้อยกว่านี้','err');return}
   var totalPaid=entries.reduce(function(s,e){return s+ +(e.amount_paid||0)},0);
   var advanceCycles=R.deltas.length?(R.deltas[R.deltas.length-1].advance_cycles||0):0;
 
@@ -251,6 +277,18 @@ async function savePayment(){
     if(!okClose)return;
   }
   var btn=document.getElementById('pay-save-btn');btn.innerHTML='<span class="spin"></span>';btn.disabled=true;
+
+  // ตรวจข้อมูลสดจาก DB ก่อนเขียน — เครื่องอื่นอาจรับเงิน/ปิด/แก้สัญญานี้ไปแล้วระหว่างที่หน้านี้เปิดค้าง
+  // (คำนวณจากข้อมูลเก่าในเครื่อง → ดอกถูกนับซ้ำ/ยอดต้นเพี้ยน) · ไม่ตรง = ยกเลิก ให้โหลดใหม่แล้วทำซ้ำ
+  var fl=await _sb.from('loans').select('remaining_principal,last_collection_date,status').eq('id',custId).maybeSingle();
+  var fr=await _sb.from('daily_records').select('id').eq('loan_id',custId).eq('record_date',date);
+  if(fl.error||fr.error||!fl.data){toast('ตรวจข้อมูลล่าสุดไม่สำเร็จ — ลองใหม่อีกครั้ง','err');btn.disabled=false;btn.textContent='บันทึก';return}
+  var liveIds=(fr.data||[]).map(function(x){return x.id}).sort().join(','),memIds=recs.map(function(x){return x.id}).sort().join(',');
+  if(fl.data.status==='closed'||round2(fl.data.remaining_principal)!==round2(c.remaining_principal)
+     ||(fl.data.last_collection_date||null)!==(c.last_collection_date||null)||liveIds!==memIds){
+    toast('ข้อมูลสัญญานี้เพิ่งถูกเปลี่ยนจากเครื่องอื่น — โหลดใหม่แล้ว กรุณาตรวจแล้วบันทึกอีกครั้ง','err');
+    closeModal('modal-payment');await refreshLoan(custId);return;
+  }
 
   // เขียนทุกรายการของวัน (delta อาจเปลี่ยนเมื่อแก้ไขรายการกลางวัน) + insert รายการใหม่
   for(var i=0;i<entries.length;i++){
@@ -262,7 +300,14 @@ async function savePayment(){
     // ใส่เมื่อมีค่าใหม่ หรือรายการเดิมเคยเป็นจ่ายล่วงหน้า (ต้องรีเซ็ตเป็น 0 ตอนแก้ไข) — ไม่ใส่เลยเมื่อไม่เกี่ยว เผื่อยังไม่รัน migration phase13
     if(d.advance_cycles>0||(+e.advance_cycles||0)>0)payload.advance_cycles=d.advance_cycles||0;
     var res=e._new?await _sb.from('daily_records').insert(payload):await _sb.from('daily_records').update(payload).eq('id',e.id);
-    if(res.error){toast('บันทึกล้มเหลว: '+res.error.message,'err');btn.disabled=false;btn.textContent='บันทึก';return}
+    if(res.error){
+      if(i>0){
+        // เขียนไปแล้วบางรายการ — ห้ามให้กดบันทึกซ้ำ (จะได้แถวซ้ำ) โหลดสถานะจริงมาให้ตรวจแทน
+        toast('บันทึกไม่ครบ: '+res.error.message+' — โหลดข้อมูลล่าสุดแล้ว กรุณาตรวจรายการก่อนบันทึกใหม่','err');
+        closeModal('modal-payment');await refreshLoan(custId);return;
+      }
+      toast('บันทึกล้มเหลว: '+res.error.message,'err');btn.disabled=false;btn.textContent='บันทึก';return;
+    }
   }
 
   // update customer
@@ -273,7 +318,13 @@ async function savePayment(){
   }else if(c.status!=='lost'&&totalPaid>0){
     upd.status='normal';
   }
-  await _sb.from('loans').update(upd).eq('id',custId);
+  var up=await _sb.from('loans').update(upd).eq('id',custId);
+  if(up.error)up=await _sb.from('loans').update(upd).eq('id',custId);   // ลองอีกครั้ง (เน็ตสะดุด)
+  if(up.error){
+    // รายการรับเงินถูกบันทึกแล้วแต่ยอดสัญญายังไม่อัปเดต — บอกให้ชัด ห้ามกดบันทึกซ้ำ
+    toast('⚠️ บันทึกรายการแล้วแต่อัปเดตยอดสัญญาไม่สำเร็จ: '+up.error.message+' — ห้ามบันทึกซ้ำ แจ้ง Owner ตรวจ','err');
+    closeModal('modal-payment');await refreshLoan(custId);return;
+  }
 
   toast(recId?'✅ แก้ไขสำเร็จ':'✅ บันทึกสำเร็จ','ok');
   closeModal('modal-payment');
