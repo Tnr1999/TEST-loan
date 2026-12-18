@@ -121,9 +121,14 @@ function renderCustomers(){
   var totalN=vlist.length,shown=vlist.slice(0,custRenderLimit);
   var moreBtn=totalN>shown.length
     ?'<div style="text-align:center;padding:12px"><button class="btn btn-ghost btn-sm" onclick="custShowMore()">แสดงเพิ่ม (เหลืออีก '+(totalN-shown.length)+' รายการ)</button></div>':'';
+  // ปุ่ม "เปิดทั้งหมด" ที่หัวคอลัมน์ปุ่ม — เฉพาะ Owner · ต้องเลือกบ้าน (ชิปบ้าน) ก่อน · อยู่ในชิป "รอโอน" · ไม่ได้กำลังค้นหา
+  // จำนวนนับจาก list ทั้งบ้าน (ไม่ใช่แค่แถวที่วาดบนจอ ซึ่งถูกตัดที่ custRenderLimit)
+  var openAllN=0;
+  if(isOwner()&&custBranchId&&custView==='pending'&&!search)openAllN=list.filter(function(c){return stMap[c.id].pending}).length;
+  var openAllBtn=openAllN>0?'<button class="btn btn-green btn-sm" onclick="setDisbursedAll()">เปิดทั้งหมด ('+openAllN+')</button>':'';
   // ตาราง (จอใหญ่)
   document.getElementById('cust-list').innerHTML=
-    '<table class="tbl"><thead><tr><th>รหัส</th><th>ชื่อ-สกุล</th><th class="tr-right">ต้นคงเหลือ</th><th class="tr-right">ดอก/งวด</th><th class="tr-right">ยอดปิด</th><th>สถานะ</th><th></th></tr></thead><tbody>'+
+    '<table class="tbl"><thead><tr><th>รหัส</th><th>ชื่อ-สกุล</th><th class="tr-right">ต้นคงเหลือ</th><th class="tr-right">ดอก/งวด</th><th class="tr-right">ยอดปิด</th><th>สถานะ</th><th>'+openAllBtn+'</th></tr></thead><tbody>'+
     shown.map(function(c){var s=stMap[c.id];
       var interest=interestPerCycle(c);      // คอลัมน์ "ดอก/งวด" = ต่องวดเสมอ (ยอดค้างสะสมดูตอนกดรับเงิน)
       var close=closeAmount(c,vdate);        // ยอดปิดรวมดอกค้างสะสม ณ วันที่ดู
@@ -491,6 +496,48 @@ async function setDisbursed(id){
     toast('✅ เปิดแล้ว — ลูกค้าย้ายไปชิป "'+chipName+'"','ok');
   }else toast('✅ เปลี่ยนเป็น "เปิดแล้ว"','ok');
   if(document.getElementById('modal-detail').classList.contains('open')&&currentDetailId===id)openDetail(id);
+}
+// เปิดทั้งหมด — ยืนยันโอนให้ "ทุกสัญญาที่รอเปิด" ในบ้านที่กรองอยู่ (ไม่ใช่แค่แถวที่วาดบนจอ) · เฉพาะ Owner + ต้องยืนยันอีกครั้ง
+// ทำเหมือน setDisbursed แบบ bulk: อัปเดต loans ทีเดียวแบบมีเงื่อนไข disbursed=false (กันยอดเบิกเบิ้ลถ้าอีกเครื่องกดไปก่อน)
+// แล้ว insert ยอดเบิกเฉพาะแถวที่อัปเดตได้จริง ครั้งเดียวต่อก้อน — ลด request/Realtime/egress เทียบกดทีละคน
+async function setDisbursedAll(){
+  if(!isOwner()){toast('เปิดทั้งหมดได้เฉพาะ Owner','err');return}
+  if(!custBranchId){toast('กรุณาเลือกบ้านก่อน','err');return}
+  var b=allBranches.find(function(x){return x.id===custBranchId});
+  var list=allCustomers.filter(function(c){return c.branch_id===custBranchId&&!c.disbursed&&c.status!=='closed'});
+  if(!list.length){toast('ไม่มีรายการรอโอนในบ้านนี้','info');return}
+  var total=list.reduce(function(s,c){return s+ +c.principal},0);
+  var ok=await showConfirm({icon:'✅',title:'ยืนยันเปิดทั้งหมด',
+    msg:'บ้าน "'+(b?b.name:'—')+'"\nเปิดสัญญาที่รอโอนทั้งหมด '+list.length+' คน รวมยอดเบิก ฿'+fmt(total)+'\n\nยืนยันว่าโอนเงินให้ลูกค้าทั้งหมดนี้แล้ว?',
+    okText:'เปิดทั้งหมด '+list.length+' คน',okClass:'btn-green'});
+  if(!ok)return;
+  var ids=list.map(function(c){return c.id}),done=0,doneAmt=0,errMsg='';
+  var CH=100,today=todayISO();
+  for(var i=0;i<ids.length;i+=CH){
+    var chunk=ids.slice(i,i+CH);
+    // อัปเดตเฉพาะที่ยังไม่เปิด — คืนเฉพาะแถวที่เปลี่ยนจริง (อีกเครื่องกดไปก่อนแล้ว = ไม่อยู่ในผลลัพธ์ → ไม่บันทึกยอดเบิกซ้ำ)
+    var up=await _sb.from('loans').update({disbursed:true}).in('id',chunk).eq('disbursed',false).select('id,branch_id,principal');
+    if(up.error){errMsg=up.error.message;break}
+    var rows=up.data||[];
+    if(!rows.length)continue;
+    var payload=rows.map(function(r){return{loan_id:r.id,branch_id:r.branch_id,amount:r.principal,disburse_date:today,kind:'new',recorded_by:currentUser.id}});
+    var ins=await _sb.from('disbursements').insert(payload).select();
+    if(ins.error)ins=await _sb.from('disbursements').insert(payload).select();   // ลองอีกครั้ง
+    if(ins.error){
+      // บันทึกยอดเบิกไม่สำเร็จ → คืนสถานะเป็นรอโอน กันสัญญาเปิดแล้วแต่ไม่มียอดเบิก
+      await _sb.from('loans').update({disbursed:false}).in('id',rows.map(function(r){return r.id}));
+      errMsg='บันทึกยอดเบิกไม่สำเร็จ: '+ins.error.message;break;
+    }
+    // อัปเดตหน่วยความจำตรงๆ (ไม่โหลดใหม่ทั้งก้อน)
+    var openedSet={};rows.forEach(function(r){openedSet[r.id]=1});
+    allLoans.forEach(function(l){if(openedSet[l.id])l.disbursed=true});
+    (ins.data||[]).forEach(function(d){if(!allDisbursements.some(function(x){return x.id===d.id}))allDisbursements.push(d)});
+    done+=rows.length;rows.forEach(function(r){doneAmt+=+r.principal});
+  }
+  await rebuildAndRender();
+  var skipped=list.length-done;
+  if(errMsg)toast('เปิดได้ '+done+' จาก '+list.length+' คน — หยุดเพราะ: '+errMsg,'err');
+  else toast('✅ เปิดแล้ว '+done+' คน รวม ฿'+fmt(doneAmt)+(skipped>0?' · ข้าม '+skipped+' คน (มีคนเปิดไปก่อนแล้ว)':''),'ok');
 }
 // ย้อน "เปิดแล้ว" กลับเป็น "รอโอน" (พลาดกดเปิดก่อนโอนจริง) — Owner/หัวหน้ากอง · เฉพาะสัญญาที่ยังไม่มีประวัติรับเงิน
 async function undoDisburse(id){
