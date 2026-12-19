@@ -462,6 +462,10 @@ table.tbl tbody tr:hover{background:var(--surface)}
 .search-box{position:relative;flex:1;min-width:160px}
 .search-box svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted)}
 .search-box .inp{padding-left:36px}
+.search-box .inp{padding-right:34px}
+.search-box-code{flex:0 1 190px;min-width:140px}
+.search-x{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:26px;height:26px;border-radius:50%;border:0;background:var(--border);color:var(--text);font-size:1.05rem;line-height:1;cursor:pointer;align-items:center;justify-content:center;padding:0}
+.search-x:hover{background:var(--gold-dim);color:var(--gold)}
 .filter-row{display:flex;gap:10px;margin-bottom:16px;flex-wrap:wrap}
 .checkbox-row{display:flex;align-items:center;gap:9px;padding:9px 0;cursor:pointer}
 

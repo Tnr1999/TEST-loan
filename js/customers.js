@@ -37,6 +37,9 @@ function renderCustomers(){
   if(!_dataLoaded)return;
   if(isPay())custView='pending';   // role การเงิน เห็นเฉพาะลูกค้ารอโอน
   var search=(document.getElementById('cust-search').value||'').toLowerCase();
+  var codeQ=(document.getElementById('cust-code-search').value||'').trim().toLowerCase();   // ช่องรหัสบ้าน: ตรงกับรหัสบ้านขึ้นต้นด้วยที่พิมพ์ (A1 → A1, A10, A12)
+  var anyQ=search||codeQ;
+  var branchCodeOf={};allBranches.forEach(function(b){branchCodeOf[b.id]=(b.code||'').toLowerCase()});
   var fb=custBranchId;
   var list=allCustomers.filter(function(c){
     if(fb){if(c.branch_id!==fb)return false;}                 // เลือกบ้าน → กรองบ้าน
@@ -44,6 +47,7 @@ function renderCustomers(){
       var b=allBranches.find(function(x){return x.id===c.branch_id});
       if(!b||b.group_id!==custGroupId)return false;
     }
+    if(codeQ&&(branchCodeOf[c.branch_id]||'').indexOf(codeQ)!==0)return false;
     if(search){
       var hit=c.full_name.toLowerCase().indexOf(search)>=0
         || (c.phone||'').indexOf(search)>=0
@@ -104,7 +108,7 @@ function renderCustomers(){
   // กรองตามมุมมองที่เลือก (ถ้ากำลังค้นหา → แสดงทุกผลลัพธ์ ไม่ตัดด้วยมุมมอง)
   // ตอนค้นหา → ข้ามตัวกรองมุมมอง แต่ยัง dedup สัญญา "ปิดแล้ว" ซ้ำของคนเดียวกัน (โชว์เฉพาะรอบล่าสุด กันรายการบาน)
   function searchVisible(c){return c.status!=='closed'||closedVisible(c);}
-  var vlist=list.filter(function(c){return (search&&!isPay())?searchVisible(c):inView(c,custView)});
+  var vlist=list.filter(function(c){return (anyQ&&!isPay())?searchVisible(c):inView(c,custView)});
   // เรียง: รอรับเงิน/ต้องเก็บวันนี้ ▸ ค้าง ▸ ปกติ ▸ จ่ายแล้ว ▸ ตาย ▸ ปิด แล้วตามลำดับเลข
   function prio(c){var s=stMap[c.id];if(c.status==='closed')return 5;if(c.status==='lost')return 4;if(s.pending||s.due)return 0;if(s.paid)return 3;if(c.status==='overdue')return 1;return 2}
   vlist.sort(function(a,b){var d=prio(a)-prio(b);return d!==0?d:a.seq-b.seq});
@@ -124,7 +128,7 @@ function renderCustomers(){
   // ปุ่ม "เปิดทั้งหมด" ที่หัวคอลัมน์ปุ่ม — เฉพาะ Owner · ต้องเลือกบ้าน (ชิปบ้าน) ก่อน · อยู่ในชิป "รอโอน" · ไม่ได้กำลังค้นหา
   // จำนวนนับจาก list ทั้งบ้าน (ไม่ใช่แค่แถวที่วาดบนจอ ซึ่งถูกตัดที่ custRenderLimit)
   var openAllN=0;
-  if(isOwner()&&custBranchId&&custView==='pending'&&!search)openAllN=list.filter(function(c){return stMap[c.id].pending}).length;
+  if(isOwner()&&custBranchId&&custView==='pending'&&!anyQ)openAllN=list.filter(function(c){return stMap[c.id].pending}).length;
   var openAllBtn=openAllN>0?'<button class="btn btn-green btn-sm" onclick="setDisbursedAll()">เปิดทั้งหมด ('+openAllN+')</button>':'';
   // ตาราง (จอใหญ่)
   document.getElementById('cust-list').innerHTML=
@@ -169,7 +173,21 @@ var custRenderLimit=CUST_CHUNK;
 function custShowMore(){custRenderLimit+=200;renderCustomers()}
 // ค้นหาแบบหน่วง — พิมพ์เสร็จค่อยวาด (เดิมวาดลิสต์ทั้งหมดใหม่ทุกตัวอักษร = หน่วงบนมือถือ)
 var _custSearchT=null;
+// ปุ่ม × ในช่องค้นหา (ทั้งช่องปกติและช่องรหัสบ้าน): แสดงเมื่อมีข้อความ · กดแล้วล้างข้อความ+รีเซ็ตผลค้นหา
+function syncSearchClear(){
+  ['cust-search','cust-code-search'].forEach(function(id){
+    var i=document.getElementById(id),b=document.getElementById(id+'-x');
+    if(i&&b)b.style.display=i.value?'flex':'none';
+  });
+}
+function clearCustSearch(id){
+  var i=document.getElementById(id);if(i)i.value='';
+  clearTimeout(_custSearchT);syncSearchClear();
+  custRenderLimit=CUST_CHUNK;renderCustomers();
+  if(i)i.focus();
+}
 function custSearchInput(){
+  syncSearchClear();
   clearTimeout(_custSearchT);
   _custSearchT=setTimeout(function(){custRenderLimit=CUST_CHUNK;renderCustomers()},250);
 }
@@ -407,6 +425,8 @@ function openDetail(id){
     }
     // โซนอันตราย — "ตาย" ทุก role กดได้ · "ลบลูกค้า" = Owner + หัวหน้ากอง
     if(c.status==='normal'||c.status==='overdue')danger+='<button class="btn btn-amber btn-sm" onclick="changeStatus(\''+id+'\',\'lost\')">เปลี่ยนเป็น "ตาย"</button>';
+    // กู้สถานะ "ตาย" กลับเป็นปกติ (จ่ายต่อ) — Owner + หัวหน้ากอง
+    if(c.status==='lost'&&(isOwner()||isHead()))danger+='<button class="btn btn-green btn-sm" onclick="reviveLost(\''+id+'\')">↩️ กลับเป็นปกติ (จ่ายต่อ)</button>';
     if(canDelete())danger+='<button class="btn btn-red btn-sm" onclick="doDeleteCustomer(\''+id+'\')">🗑 ลบลูกค้า</button>';
     if(ops||danger){
       h+='<div class="card card-pad" style="margin-bottom:14px"><div class="section-label" style="margin:0 0 10px">การดำเนินการ</div>';
@@ -460,6 +480,26 @@ async function changeStatus(id,status){
   // วันที่เปลี่ยนเป็น "ตาย" — ใช้แช่แข็งดอกไม่ให้วิ่งต่อ (cyclesDue) · แยก update fail-safe เผื่อยังไม่รัน migration phase17
   if(status==='lost')await _sb.from('loans').update({lost_date:todayISO()}).eq('id',id);
   toast('✅ อัปเดตสถานะแล้ว','ok');await refreshLoan(id);openDetail(id);
+}
+// กู้ลูกค้า "ตาย" กลับเป็นปกติ — ดอก/ค่าปรับที่ค้างเท่ากับตอนตายพอดี ช่วงที่ตายไม่นับ แล้วนับต่อจากวันที่กดกลับ
+// วิธี: เลื่อนจุดอ้างอิง last_collection_date ไปข้างหน้าเท่าจำนวนวันที่ตาย (lost_date→วันนี้) จึงได้ cyclesDue/overdue เท่าเดิม ณ วันที่กด
+// (cyclesDue/isOverdue/ค่าปรับ อิง last_collection_date ทั้งหมด) · เก็บ was_lost ไว้ · ล้าง lost_date · ไม่ต้องรัน SQL
+async function reviveLost(id){
+  if(!isOwner()&&!isHead()){toast('กู้สถานะตายได้เฉพาะ Owner หรือหัวหน้ากอง','err');return}
+  var c=allCustomers.find(function(x){return x.id===id});if(!c)return;
+  if(c.status!=='lost'){toast('สัญญานี้ไม่ได้อยู่สถานะตาย','err');return}
+  var today=todayISO(),ref=c.last_collection_date||c.start_date;
+  var dead=(c.lost_date&&c.lost_date<today)?daysBetween(c.lost_date,today):0;
+  var upd={status:'normal',lost_date:null};
+  if(dead>0&&ref)upd.last_collection_date=addDaysISO(ref,dead);
+  var ok=await showConfirm({icon:'↩️',title:'กลับเป็นปกติ',
+    msg:'เปลี่ยน "'+c.full_name+'" จาก "ตาย" กลับเป็น "ปกติ" แล้วจ่ายต่อ?\n\nดอก/ค่าปรับค้างเท่าตอนตาย (ช่วงที่ตาย '+dead+' วัน ไม่นับ) แล้วนับต่อจากวันนี้ · ป้าย "เคยตาย" ยังอยู่',
+    okText:'กลับเป็นปกติ',okClass:'btn-green'});
+  if(!ok)return;
+  var res=await _sb.from('loans').update(upd).eq('id',id).eq('status','lost').select('id');
+  if(res.error){toast('ล้มเหลว: '+res.error.message,'err');return}
+  if(!res.data||!res.data.length){toast('สถานะเปลี่ยนไปแล้ว โหลดใหม่ให้','err');await refreshLoan(id);return}
+  toast('↩️ กลับเป็นปกติแล้ว','ok');await refreshLoan(id);openDetail(id);
 }
 // สลับโหมด "ผ่อนต้น" (หยุดคิดดอก) — Owner + หัวหน้ากอง
 async function setPrincipalOnly(id,on){
