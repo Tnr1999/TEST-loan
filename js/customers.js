@@ -37,9 +37,8 @@ function renderCustomers(){
   if(!_dataLoaded)return;
   if(isPay())custView='pending';   // role การเงิน เห็นเฉพาะลูกค้ารอโอน
   var search=(document.getElementById('cust-search').value||'').toLowerCase();
-  var codeQ=(document.getElementById('cust-code-search').value||'').trim().toLowerCase();   // ช่องรหัสบ้าน: ตรงกับรหัสบ้านขึ้นต้นด้วยที่พิมพ์ (A1 → A1, A10, A12)
+  var codeQ=(document.getElementById('cust-code-search').value||'').trim().toLowerCase();   // ช่องรหัสลูกค้า: รหัสลูกค้า (custCode เช่น AA001) ขึ้นต้นด้วยที่พิมพ์
   var anyQ=search||codeQ;
-  var branchCodeOf={};allBranches.forEach(function(b){branchCodeOf[b.id]=(b.code||'').toLowerCase()});
   var fb=custBranchId;
   var list=allCustomers.filter(function(c){
     if(fb){if(c.branch_id!==fb)return false;}                 // เลือกบ้าน → กรองบ้าน
@@ -47,11 +46,10 @@ function renderCustomers(){
       var b=allBranches.find(function(x){return x.id===c.branch_id});
       if(!b||b.group_id!==custGroupId)return false;
     }
-    if(codeQ&&(branchCodeOf[c.branch_id]||'').indexOf(codeQ)!==0)return false;
+    if(codeQ&&custCode(c).toLowerCase().indexOf(codeQ)!==0)return false;
     if(search){
       var hit=c.full_name.toLowerCase().indexOf(search)>=0
         || (c.phone||'').indexOf(search)>=0
-        || custCode(c).toLowerCase().indexOf(search)>=0
         || String(c.seq).indexOf(search)>=0
         || (c.id_card||'').indexOf(search)>=0;
       if(!hit)return false;
