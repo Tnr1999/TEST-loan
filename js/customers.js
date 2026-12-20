@@ -46,7 +46,12 @@ function renderCustomers(){
       var b=allBranches.find(function(x){return x.id===c.branch_id});
       if(!b||b.group_id!==custGroupId)return false;
     }
-    if(codeQ&&custCode(c).toLowerCase().indexOf(codeQ)!==0)return false;
+    if(codeQ){
+      // พิมพ์เป็นตัวเลขล้วน (เช่น 001) = รหัสลงท้ายด้วยเลขนั้น (AA001, AB001, #1) · มีตัวอักษร (AA0) = ขึ้นต้นด้วย
+      var cc=custCode(c).toLowerCase();
+      if(/^\d+$/.test(codeQ)){if(cc.length<codeQ.length||cc.lastIndexOf(codeQ)!==cc.length-codeQ.length)return false}
+      else if(cc.indexOf(codeQ)!==0)return false;
+    }
     if(search){
       var hit=c.full_name.toLowerCase().indexOf(search)>=0
         || (c.phone||'').indexOf(search)>=0
