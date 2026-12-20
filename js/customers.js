@@ -528,7 +528,16 @@ async function setDisbursed(id){
   if(res.error){toast('ล้มเหลว: '+res.error.message,'err');return}
   if(!res.data||!res.data.length){toast('สัญญานี้ถูกกดเปิดไปแล้ว (มีคนอื่นยืนยันโอนก่อน)','err');await refreshLoan(id);return}
   // บันทึก "ยอดเบิก" — เงินที่โอนให้ลูกค้าตอนเปิดสัญญา
-  await _sb.from('disbursements').insert({loan_id:id,branch_id:c.branch_id,amount:c.principal,disburse_date:todayISO(),kind:'new',recorded_by:currentUser.id});
+  var dp={loan_id:id,branch_id:c.branch_id,amount:c.principal,disburse_date:todayISO(),kind:'new',recorded_by:currentUser.id};
+  var ins=await _sb.from('disbursements').insert(dp);
+  if(ins.error)ins=await _sb.from('disbursements').insert(dp);   // ลองอีกครั้ง
+  if(ins.error){
+    // บันทึกยอดเบิกไม่สำเร็จ → คืนเป็น "รอโอน" กันสัญญาเปิดแล้วแต่ไม่มียอดเบิก (ยอดเบิกหาย) แล้วให้กดเปิดใหม่
+    var rb=await _sb.from('loans').update({disbursed:false}).eq('id',id);
+    await refreshLoan(id);
+    toast('บันทึกยอดเบิกไม่สำเร็จ: '+ins.error.message+(rb.error?' — และคืนสถานะรอโอนไม่สำเร็จ ('+rb.error.message+') กรุณาแจ้งผู้ดูแล':' — คืนเป็น "รอโอน" แล้ว กดเปิดใหม่อีกครั้ง'),'err');
+    return;
+  }
   await refreshLoan(id);
   // ไม่สลับหน้า (ไล่กดเปิดหลายคนติดกันได้) — ใช้ toast บอกแทนว่าลูกค้าย้ายไปอยู่ชิปไหน
   var c2=allCustomers.find(function(x){return x.id===id});
