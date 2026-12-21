@@ -152,7 +152,7 @@ function renderCustomers(){
       var viewBtn='<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();openDetail(\''+c.id+'\')">ดู ›</button>';
       var actBtn;
       if(c.status==='closed')actBtn=canAddCustomer()?'<button class="btn btn-gold btn-sm" onclick="event.stopPropagation();openReloan(\''+c.id+'\')">เปิดใหม่</button>':viewBtn;
-      else if(s.pending)actBtn='<div class="row-flex" style="gap:6px">'+(canTopupClose()?'<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();openTopup(\''+c.id+'\')">+ เพิ่มยอด</button>':'')+(canDisburse()?'<button class="btn btn-green btn-sm" onclick="event.stopPropagation();setDisbursed(\''+c.id+'\')">เปิด</button>':'')+'</div>';
+      else if(s.pending)actBtn='<div class="row-flex" style="gap:6px">'+(canTopupClose()?'<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();openTopup(\''+c.id+'\')">+ เพิ่มยอด</button>':'')+(canDisburse()?'<button class="btn btn-green btn-sm" onclick="event.stopPropagation();setDisbursed(\''+c.id+'\')">เปิด</button>':'')+(canDelete()?'<button class="btn btn-red btn-sm" onclick="event.stopPropagation();deletePendingLoan(\''+c.id+'\')">ลบ</button>':'')+'</div>';
       else if(c.status==='lost')actBtn=canReturnCredit()?'<button class="btn btn-cyan btn-sm" onclick="event.stopPropagation();openPayment(\''+c.id+'\',\''+vdate+'\')">คืนเครดิต</button>':viewBtn;
       else actBtn=canEdit()?'<button class="btn '+(s.paid?'btn-purple':'btn-gold')+' btn-sm" onclick="event.stopPropagation();openPayment(\''+c.id+'\',\''+vdate+'\')">'+(s.paid?'จ่ายเพิ่ม':'รับเงิน')+'</button>':viewBtn;
       return '<tr style="cursor:pointer" onclick="openDetail(\''+c.id+'\')">'+
@@ -317,7 +317,7 @@ function custCardHTML(c,date,s){
   // อื่นๆ = แถวกระชับ
   var btn;
   if(c.status==='closed')btn=canAddCustomer()?'<button class="crow-btn cb-pay" onclick="event.stopPropagation();openReloan(\''+c.id+'\')">เปิดใหม่</button>':'';
-  else if(s.pending)btn=(canTopupClose()?'<button class="crow-btn cb-edit" onclick="event.stopPropagation();openTopup(\''+c.id+'\')">+ เพิ่มยอด</button>':'')+(canDisburse()?'<button class="crow-btn cb-confirm" onclick="event.stopPropagation();setDisbursed(\''+c.id+'\')">เปิด</button>':'');
+  else if(s.pending)btn=(canTopupClose()?'<button class="crow-btn cb-edit" onclick="event.stopPropagation();openTopup(\''+c.id+'\')">+ เพิ่มยอด</button>':'')+(canDisburse()?'<button class="crow-btn cb-confirm" onclick="event.stopPropagation();setDisbursed(\''+c.id+'\')">เปิด</button>':'')+(canDelete()?'<button class="crow-btn cb-del" onclick="event.stopPropagation();deletePendingLoan(\''+c.id+'\')">ลบ</button>':'');
   else if(c.status==='lost')btn=canReturnCredit()?'<button class="crow-btn cb-credit" onclick="event.stopPropagation();openPayment(\''+c.id+'\',\''+date+'\')">คืนเครดิต</button>':'';
   else if(s.paid)btn='<button class="crow-btn cb-pay-extra" onclick="event.stopPropagation();openPayment(\''+c.id+'\',\''+date+'\')">จ่ายเพิ่ม</button>';
   else btn='<button class="crow-btn cb-pay" onclick="event.stopPropagation();openPayment(\''+c.id+'\',\''+date+'\')">รับ</button>';
@@ -384,7 +384,7 @@ function openDetail(id){
       '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">'+
       '<div><div style="font-size:0.9rem;font-weight:600;color:var(--amber)">รอเปิด</div>'+
       '<div style="font-size:0.74rem;color:var(--text2)">ลูกค้าใหม่ — เมื่อโอนเงินให้ลูกค้าแล้ว กดเปิดเพื่อเปลี่ยนเป็น "เปิดแล้ว"</div></div>'+
-      (canDisburse()?'<button class="btn btn-green btn-sm" style="flex-shrink:0" onclick="setDisbursed(\''+id+'\')">เปิด</button>':'')+
+      '<div class="row-flex" style="gap:6px;flex-shrink:0">'+(canDisburse()?'<button class="btn btn-green btn-sm" onclick="setDisbursed(\''+id+'\')">เปิด</button>':'')+(canDelete()?'<button class="btn btn-red btn-sm" onclick="deletePendingLoan(\''+id+'\')">ลบ (ยกเลิก)</button>':'')+'</div>'+
       '</div></div>';
   }
 
@@ -670,6 +670,34 @@ async function doDeleteCustomer(id){
   dropLoanLocal(id);
   if(personGone)allPersons=allPersons.filter(function(x){return x.id!==personId});
   toast('✅ ลบลูกค้าแล้ว','ok');closeModal('modal-detail');await rebuildAndRender();
+}
+
+// ลบสัญญา "รอโอน" ที่ลูกค้ายกเลิก (ยังไม่ได้โอนเงิน) — Owner + หัวหน้ากอง · ลบได้เฉพาะสัญญาที่ยังไม่กด "เปิด"
+// ลบ: สัญญานี้ + รายการรับเงินของสัญญา (cascade) · ลบข้อมูลลูกค้า (persons) ด้วยก็ต่อเมื่อไม่เหลือสัญญาอื่นเลย (เช็คสดจาก DB)
+// ถ้าอีกเครื่องกด "เปิด" ไปก่อนแล้ว (disbursed=true) = ไม่ลบ (กันลบสัญญาที่โอนเงินไปแล้ว)
+async function deletePendingLoan(id){
+  if(!canDelete()){toast('ลบได้เฉพาะ Owner หรือหัวหน้ากอง','err');return}
+  var c=allCustomers.find(function(x){return x.id===id});if(!c)return;
+  if(c.disbursed){toast('สัญญานี้เปิดแล้ว (โอนเงินแล้ว) — ลบด้วยปุ่มนี้ไม่ได้','err');return}
+  var nRec=allRecords.filter(function(r){return r.customer_id===id}).length;
+  var ok=await showConfirm({icon:'🗑',title:'ลบรายการรอโอน',
+    msg:'ลบ "'+c.full_name+'" ('+custCode(c)+') ออกจากรอโอน?\n\nจะหาย: สัญญานี้ (ยอด ฿'+fmt(c.principal)+')'+(nRec?' + รายการรับเงิน '+nRec+' รายการ':'')+'\nถ้าลูกค้าไม่มีสัญญาอื่น ข้อมูลลูกค้าจะถูกลบด้วย\nไม่สามารถกู้คืนได้',
+    okText:'ลบ',okClass:'btn-red'});
+  if(!ok)return;
+  var personId=c.person_id;
+  var res=await _sb.from('loans').delete().eq('id',id).eq('disbursed',false).select('id');
+  if(res.error){toast('ลบล้มเหลว: '+res.error.message,'err');return}
+  if(!res.data||!res.data.length){toast('สัญญานี้ถูกเปิดไปแล้วหรือถูกลบแล้ว — ไม่ได้ลบ','err');await refreshLoan(id);return}
+  var personGone=false;
+  if(personId&&!(await personHasLoans(personId))){
+    var pd=await _sb.from('persons').delete().eq('id',personId);
+    personGone=!pd.error;
+  }
+  dropLoanLocal(id);
+  if(personGone)allPersons=allPersons.filter(function(x){return x.id!==personId});
+  toast('✅ ลบรายการรอโอนแล้ว'+(personGone?' (ลบข้อมูลลูกค้าด้วย)':''),'ok');
+  if(document.getElementById('modal-detail').classList.contains('open'))closeModal('modal-detail');
+  await rebuildAndRender();
 }
 
 /* ── customer form ── */
