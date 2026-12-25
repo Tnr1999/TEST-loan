@@ -384,7 +384,7 @@ function openDetail(id){
       '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">'+
       '<div><div style="font-size:0.9rem;font-weight:600;color:var(--amber)">รอเปิด</div>'+
       '<div style="font-size:0.74rem;color:var(--text2)">ลูกค้าใหม่ — เมื่อโอนเงินให้ลูกค้าแล้ว กดเปิดเพื่อเปลี่ยนเป็น "เปิดแล้ว"</div></div>'+
-      '<div class="row-flex" style="gap:6px;flex-shrink:0;margin-left:auto">'+'<button class="btn btn-red btn-sm" onclick="deletePendingLoan(\''+id+'\')">ลบ (ยกเลิก)</button>'+(canDisburse()?'<button class="btn btn-green btn-sm" onclick="setDisbursed(\''+id+'\')">เปิด</button>':'')+'</div>'+
+      '<div class="row-flex" style="gap:6px;flex:1 1 auto;justify-content:space-between">'+'<button class="btn btn-red btn-sm" onclick="deletePendingLoan(\''+id+'\')">ลบ (ยกเลิก)</button>'+(canDisburse()?'<button class="btn btn-green btn-sm" onclick="setDisbursed(\''+id+'\')">เปิด</button>':'')+'</div>'+
       '</div></div>';
   }
 
